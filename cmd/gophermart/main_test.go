@@ -20,13 +20,13 @@ func testConfig() config.Config {
 	return cfg
 }
 
-func TestRunLogsConfigWithoutSecrets(t *testing.T) {
+func TestServeLogsConfigWithoutSecrets(t *testing.T) {
 	core, logs := observer.New(zap.InfoLevel)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.NoError(t, run(ctx, testConfig(), zap.New(core)))
+	require.NoError(t, serve(ctx, testConfig(), zap.New(core)))
 
 	entries := logs.All()
 	require.Len(t, entries, 2)
@@ -57,4 +57,23 @@ func TestStartupFieldsNotConfigured(t *testing.T) {
 
 	fields := logs.All()[0].ContextMap()
 	assert.Equal(t, false, fields["accrual_configured"])
+}
+
+func TestRunFailsOnInvalidDatabaseURI(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+
+	err := run(t.Context(), testConfig(), zap.New(core))
+
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "MARKER")
+	assert.Empty(t, logs.All(), "сервис не должен стартовать без базы данных")
+}
+
+func TestRunFailsWithoutDatabase(t *testing.T) {
+	cfg := config.Default()
+	cfg.DatabaseURI = "host=127.0.0.1 port=1 dbname=gophermart sslmode=disable connect_timeout=1"
+
+	err := run(t.Context(), cfg, zap.NewNop())
+
+	assert.ErrorContains(t, err, "connect postgres")
 }
