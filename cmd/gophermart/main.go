@@ -1,3 +1,4 @@
+// Команда gophermart запускает накопительную систему лояльности «Гофермарт».
 package main
 
 import (
@@ -9,10 +10,16 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/DBoyev/go-musthave-diploma-tpl/internal/config"
 	"github.com/DBoyev/go-musthave-diploma-tpl/internal/logger"
 )
 
 func main() {
+	cfg, err := config.Load(os.Args[1:], os.LookupEnv, os.Stderr)
+	if err != nil {
+		os.Exit(config.ExitCode(err))
+	}
+
 	log, err := logger.NewJSON("info")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -23,17 +30,24 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, log); err != nil {
+	if err := run(ctx, cfg, log); err != nil {
 		log.Fatal("gophermart stopped", zap.Error(err))
 	}
 }
 
-func run(ctx context.Context, log *zap.Logger) error {
-	log.Info("gophermart started")
+func run(ctx context.Context, cfg config.Config, log *zap.Logger) error {
+	log.Info("gophermart started", startupFields(cfg)...)
 
 	<-ctx.Done()
 
 	log.Info("gophermart shutting down")
 
 	return nil
+}
+
+func startupFields(cfg config.Config) []zap.Field {
+	return []zap.Field{
+		zap.String("run_address", cfg.RunAddress),
+		zap.Bool("accrual_configured", cfg.AccrualAddress != ""),
+	}
 }
