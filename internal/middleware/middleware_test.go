@@ -300,3 +300,42 @@ func TestQValue(t *testing.T) {
 	assert.Equal(t, 0.0, qValue("q=abc"))
 	assert.Equal(t, 0.2, qValue("x=1; Q = 0.2"))
 }
+
+func TestWrappersKeepFlush(t *testing.T) {
+	h := Logging(zap.NewNop())(Gzip(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		assert.NoError(t, http.NewResponseController(w).Flush())
+	})))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	assert.True(t, rec.Flushed, "Flush доходит до исходного ResponseWriter через Unwrap")
+}
+
+func TestGzipResponseSecondWriteHeader(t *testing.T) {
+	h := Gzip(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusAccepted)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("ok"))
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusAccepted, rec.Code, "повторный WriteHeader не меняет код")
+	assert.Equal(t, "gzip", rec.Header().Get("Content-Encoding"))
+
+	zr, err := gzip.NewReader(rec.Body)
+	require.NoError(t, err)
+
+	body, err := io.ReadAll(zr)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", string(body))
+}

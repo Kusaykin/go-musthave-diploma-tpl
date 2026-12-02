@@ -3,6 +3,7 @@ package accrual
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -65,18 +66,20 @@ func TestGateShorterPauseDoesNotShorten(t *testing.T) {
 }
 
 func TestGatePauseExtendedWhileWaiting(t *testing.T) {
-	g := &gate{}
-	g.Pause(60 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		g := &gate{}
+		g.Pause(60 * time.Millisecond)
 
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		g.Pause(200 * time.Millisecond)
-	}()
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			g.Pause(200 * time.Millisecond)
+		}()
 
-	start := time.Now()
+		start := time.Now()
 
-	require.NoError(t, g.Wait(t.Context()))
-	assert.GreaterOrEqual(t, time.Since(start), 200*time.Millisecond, "ожидающий видит продлённую паузу")
+		require.NoError(t, g.Wait(t.Context()))
+		assert.Equal(t, 220*time.Millisecond, time.Since(start), "ожидающий видит продлённую паузу")
+	})
 }
 
 func TestGateReleasesAllWaiters(t *testing.T) {
