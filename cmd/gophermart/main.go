@@ -14,10 +14,12 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/DBoyev/go-musthave-diploma-tpl/internal/auth"
 	"github.com/DBoyev/go-musthave-diploma-tpl/internal/config"
 	"github.com/DBoyev/go-musthave-diploma-tpl/internal/handler"
 	"github.com/DBoyev/go-musthave-diploma-tpl/internal/logger"
 	"github.com/DBoyev/go-musthave-diploma-tpl/internal/repository"
+	"github.com/DBoyev/go-musthave-diploma-tpl/internal/service"
 )
 
 const (
@@ -58,7 +60,30 @@ func run(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	}
 	defer store.Close()
 
-	return serve(ctx, cfg, log)
+	router, err := newRouter(cfg, log, store)
+	if err != nil {
+		return err
+	}
+
+	return serve(ctx, cfg, log, router)
+}
+
+func newRouter(cfg config.Config, log *zap.Logger, store service.UserStore) (http.Handler, error) {
+	if cfg.AuthSecret == "" {
+		log.Warn("AUTH_SECRET is not set: using a random signing key, tokens will not survive a restart")
+	}
+
+	tokens, err := auth.NewManager(cfg.AuthSecret, auth.DefaultTokenTTL)
+	if err != nil {
+		return nil, err
+	}
+
+	users, err := service.NewUsers(store, auth.NewHasher(), tokens)
+	if err != nil {
+		return nil, err
+	}
+
+	return handler.NewRouter(handler.New(log, users, auth.DefaultTokenTTL), tokens), nil
 }
 
 func openStorage(ctx context.Context, dsn string) (*repository.Storage, error) {
@@ -68,13 +93,13 @@ func openStorage(ctx context.Context, dsn string) (*repository.Storage, error) {
 	return repository.New(startCtx, dsn)
 }
 
-func serve(ctx context.Context, cfg config.Config, log *zap.Logger) error {
+func serve(ctx context.Context, cfg config.Config, log *zap.Logger, router http.Handler) error {
 	ln, err := net.Listen("tcp", cfg.RunAddress)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 
-	srv := newServer(handler.NewRouter(handler.New(log)))
+	srv := newServer(router)
 
 	log.Info("gophermart started", append(startupFields(cfg), zap.String("listen", ln.Addr().String()))...)
 
@@ -132,5 +157,6 @@ func startupFields(cfg config.Config) []zap.Field {
 		zap.String("run_address", cfg.RunAddress),
 		zap.Bool("accrual_configured", cfg.AccrualAddress != ""),
 		zap.String("accrual_address", cfg.AccrualAddress),
+		zap.Bool("auth_secret_configured", cfg.AuthSecret != ""),
 	}
 }

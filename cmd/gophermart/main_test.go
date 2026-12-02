@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,7 +17,43 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/DBoyev/go-musthave-diploma-tpl/internal/config"
+	"github.com/DBoyev/go-musthave-diploma-tpl/internal/model"
 )
+
+type memoryStore struct {
+	mu    sync.Mutex
+	users map[string]model.User
+}
+
+func (m *memoryStore) CreateUser(_ context.Context, login, hash string) (model.UserID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, ok := m.users[login]; ok {
+		return "", model.ErrLoginTaken
+	}
+
+	if m.users == nil {
+		m.users = map[string]model.User{}
+	}
+
+	id := model.UserID(fmt.Sprintf("00000000-0000-4000-8000-%012d", len(m.users)+1))
+	m.users[login] = model.User{ID: id, Login: login, PasswordHash: hash}
+
+	return id, nil
+}
+
+func (m *memoryStore) UserByLogin(_ context.Context, login string) (model.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	user, ok := m.users[login]
+	if !ok {
+		return model.User{}, model.ErrUserNotFound
+	}
+
+	return user, nil
+}
 
 const unreachableDSN = "host=127.0.0.1 port=1 dbname=gophermart sslmode=disable connect_timeout=1"
 
@@ -21,13 +61,15 @@ func testConfig() config.Config {
 	cfg := config.Default()
 	cfg.RunAddress = "127.0.0.1:0"
 	cfg.DatabaseURI = "DATABASE-URI-MARKER"
-	cfg.AccrualAddress = "http://accrual-host-marker:8081"
+	cfg.AccrualAddress = "http://accrual-host:8081"
+	cfg.AuthSecret = "SIGNING-MARKER"
 
 	return cfg
 }
 
 type running struct {
 	addr   string
+	store  *memoryStore
 	logs   *observer.ObservedLogs
 	cancel context.CancelFunc
 	done   chan error
@@ -36,13 +78,23 @@ type running struct {
 func startServe(t *testing.T) *running {
 	t.Helper()
 
+	return startServeWith(t, testConfig())
+}
+
+func startServeWith(t *testing.T, cfg config.Config) *running {
+	t.Helper()
+
 	core, logs := observer.New(zap.InfoLevel)
+	log := zap.New(core)
 	ctx, cancel := context.WithCancel(t.Context())
 
-	r := &running{logs: logs, cancel: cancel, done: make(chan error, 1)}
+	r := &running{store: &memoryStore{}, logs: logs, cancel: cancel, done: make(chan error, 1)}
 	t.Cleanup(cancel)
 
-	go func() { r.done <- serve(ctx, testConfig(), zap.New(core)) }()
+	router, err := newRouter(cfg, log, r.store)
+	require.NoError(t, err)
+
+	go func() { r.done <- serve(ctx, cfg, log, router) }()
 
 	require.Eventually(t, func() bool {
 		started := logs.FilterMessage("gophermart started").All()
@@ -78,7 +130,7 @@ func TestServeHandlesRequestsAndStops(t *testing.T) {
 	resp, err := http.Get("http://" + r.addr + "/api/user/balance")
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, http.StatusNotImplemented, resp.StatusCode)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 
 	require.NoError(t, r.stop(t))
 
@@ -96,6 +148,9 @@ func TestServeLogsConfigWithoutSecrets(t *testing.T) {
 	started := r.logs.FilterMessage("gophermart started").All()[0].ContextMap()
 	assert.Equal(t, "127.0.0.1:0", started["run_address"])
 	assert.Equal(t, true, started["accrual_configured"])
+	assert.Equal(t, "http://accrual-host:8081", started["accrual_address"])
+	assert.Equal(t, true, started["auth_secret_configured"])
+	assert.Empty(t, r.logs.FilterMessageSnippet("AUTH_SECRET is not set").All())
 
 	for _, e := range r.logs.All() {
 		for name, v := range e.ContextMap() {
@@ -115,7 +170,7 @@ func TestServeFailsWhenAddressIsBusy(t *testing.T) {
 	cfg := testConfig()
 	cfg.RunAddress = ln.Addr().String()
 
-	assert.ErrorContains(t, serve(t.Context(), cfg, zap.NewNop()), "listen")
+	assert.ErrorContains(t, serve(t.Context(), cfg, zap.NewNop(), http.NotFoundHandler()), "listen")
 }
 
 func TestShutdownWaitsForActiveRequest(t *testing.T) {
@@ -205,6 +260,122 @@ func TestStartupFieldsNotConfigured(t *testing.T) {
 	fields := logs.All()[0].ContextMap()
 	assert.Equal(t, false, fields["accrual_configured"])
 	assert.Equal(t, "", fields["accrual_address"])
+	assert.Equal(t, false, fields["auth_secret_configured"])
+}
+
+func TestNewRouterWarnsAboutRandomSigning(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+
+	cfg := testConfig()
+	cfg.AuthSecret = ""
+
+	_, err := newRouter(cfg, zap.New(core), &memoryStore{})
+
+	require.NoError(t, err)
+	assert.Len(t, logs.FilterMessageSnippet("AUTH_SECRET is not set").All(), 1)
+}
+
+func credBody(login, value string) *strings.Reader {
+	return strings.NewReader(fmt.Sprintf(`{"login": %q, "password": %q}`, login, value))
+}
+
+func status(t *testing.T, client *http.Client, req *http.Request) int {
+	t.Helper()
+
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	return resp.StatusCode
+}
+
+func TestRegisterLoginAndProtectedRoute(t *testing.T) {
+	const marker = "USER-VALUE-MARKER"
+
+	r := startServe(t)
+	base := "http://" + r.addr
+
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+
+	withCookies := &http.Client{Jar: jar}
+
+	resp, err := withCookies.Post(base+"/api/user/register", "application/json", credBody("alice", marker))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	header := resp.Header.Get("Authorization")
+	require.NotEmpty(t, header)
+
+	stored, err := r.store.UserByLogin(t.Context(), "alice")
+	require.NoError(t, err)
+	assert.NotEmpty(t, stored.PasswordHash)
+	assert.NotContains(t, stored.PasswordHash, marker, "в хранилище лежит хеш")
+
+	balance := func() *http.Request {
+		req, err := http.NewRequest(http.MethodGet, base+"/api/user/balance", nil)
+		require.NoError(t, err)
+
+		return req
+	}
+
+	assert.Equal(t, http.StatusNotImplemented, status(t, withCookies, balance()), "токен из cookie")
+
+	withHeader := balance()
+	withHeader.Header.Set("Authorization", header)
+	assert.Equal(t, http.StatusNotImplemented, status(t, http.DefaultClient, withHeader), "токен из заголовка")
+
+	assert.Equal(t, http.StatusUnauthorized, status(t, http.DefaultClient, balance()), "без токена")
+
+	post := func(path, value string) int {
+		req, err := http.NewRequest(http.MethodPost, base+path, credBody("alice", value))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+
+		return status(t, http.DefaultClient, req)
+	}
+
+	assert.Equal(t, http.StatusConflict, post("/api/user/register", marker))
+	assert.Equal(t, http.StatusOK, post("/api/user/login", marker))
+	assert.Equal(t, http.StatusUnauthorized, post("/api/user/login", "other"))
+
+	require.NoError(t, r.stop(t))
+
+	for _, e := range r.logs.All() {
+		for name, v := range e.ContextMap() {
+			if s, ok := v.(string); ok {
+				assert.NotContains(t, s, "MARKER", "поле %s не должно содержать секрет", name)
+				assert.NotContains(t, s, strings.TrimPrefix(header, "Bearer "), "поле %s не должно содержать токен", name)
+			}
+		}
+	}
+}
+
+func TestTokenSurvivesRestartWithSameSigning(t *testing.T) {
+	first := startServe(t)
+
+	resp, err := http.Post("http://"+first.addr+"/api/user/register", "application/json", credBody("alice", "qwerty"))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	header := resp.Header.Get("Authorization")
+	require.NotEmpty(t, header)
+	require.NoError(t, first.stop(t))
+
+	check := func(r *running) int {
+		req, err := http.NewRequest(http.MethodGet, "http://"+r.addr+"/api/user/balance", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", header)
+
+		return status(t, http.DefaultClient, req)
+	}
+
+	assert.Equal(t, http.StatusNotImplemented, check(startServe(t)), "тот же ключ — токен принят")
+
+	random := testConfig()
+	random.AuthSecret = ""
+	assert.Equal(t, http.StatusUnauthorized, check(startServeWith(t, random)), "случайный ключ — токен отклонён")
 }
 
 func TestRunFailsOnInvalidDatabaseURI(t *testing.T) {

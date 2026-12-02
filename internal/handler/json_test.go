@@ -48,6 +48,7 @@ func TestReadJSONErrors(t *testing.T) {
 		{"не JSON", `login=alice`, "application/json", nil},
 		{"обрезанный JSON", `{"login": "alice"`, "application/json", nil},
 		{"неверный тип поля", `{"login": 1}`, "application/json", nil},
+		{"неизвестное поле", `{"login": "alice", "extra": 1}`, "application/json", nil},
 		{"данные после значения", `{} {}`, "application/json", errTrailingData},
 		{"мусор после значения", `{} x`, "application/json", errTrailingData},
 		{"слишком большое тело", `{"login": "` + strings.Repeat("a", maxBodySize) + `"}`, "application/json", nil},
@@ -88,7 +89,7 @@ func TestHasContentType(t *testing.T) {
 }
 
 func TestWriteJSON(t *testing.T) {
-	h := New(zap.NewNop())
+	h := New(zap.NewNop(), nil, 0)
 	rec := httptest.NewRecorder()
 
 	h.writeJSON(rec, http.StatusOK, model.Balance{Current: 50050, Withdrawn: 4200})
@@ -100,7 +101,7 @@ func TestWriteJSON(t *testing.T) {
 
 func TestWriteJSONEncodeError(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
-	h := New(zap.New(core))
+	h := New(zap.New(core), nil, 0)
 	rec := httptest.NewRecorder()
 
 	h.writeJSON(rec, http.StatusOK, make(chan int))
@@ -112,7 +113,7 @@ func TestWriteJSONEncodeError(t *testing.T) {
 
 func TestInternalError(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
-	h := New(zap.New(core))
+	h := New(zap.New(core), nil, 0)
 	rec := httptest.NewRecorder()
 
 	h.internalError(rec, "load balance", errors.New("db is down"))

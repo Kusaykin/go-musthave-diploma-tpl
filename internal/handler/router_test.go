@@ -12,15 +12,15 @@ import (
 )
 
 func TestRouterRoutes(t *testing.T) {
-	router := NewRouter(New(zap.NewNop()))
+	router := newTestRouter(zap.NewNop(), &fakeUsers{})
 
 	tests := []struct {
 		method string
 		path   string
 		want   int
 	}{
-		{http.MethodPost, "/api/user/register", http.StatusNotImplemented},
-		{http.MethodPost, "/api/user/login", http.StatusNotImplemented},
+		{http.MethodPost, "/api/user/register", http.StatusBadRequest},
+		{http.MethodPost, "/api/user/login", http.StatusBadRequest},
 		{http.MethodPost, "/api/user/orders", http.StatusNotImplemented},
 		{http.MethodGet, "/api/user/orders", http.StatusNotImplemented},
 		{http.MethodGet, "/api/user/balance", http.StatusNotImplemented},
@@ -41,17 +41,52 @@ func TestRouterRoutes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req.Header.Set("Authorization", "Bearer "+goodToken)
+
 			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
+			router.ServeHTTP(rec, req)
 
 			assert.Equal(t, tt.want, rec.Code)
 		})
 	}
 }
 
+func TestRouterProtectedRoutesRequireToken(t *testing.T) {
+	router := newTestRouter(zap.NewNop(), &fakeUsers{})
+
+	protected := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/user/orders"},
+		{http.MethodGet, "/api/user/orders"},
+		{http.MethodGet, "/api/user/balance"},
+		{http.MethodPost, "/api/user/balance/withdraw"},
+		{http.MethodGet, "/api/user/withdrawals"},
+	}
+
+	for _, tt := range protected {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
+
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req.Header.Set("Authorization", "Bearer junk")
+
+			rec = httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		})
+	}
+}
+
 func TestRouterLogsRequests(t *testing.T) {
 	core, logs := observer.New(zap.InfoLevel)
-	router := NewRouter(New(zap.New(core)))
+	router := newTestRouter(zap.New(core), &fakeUsers{})
 
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/user/balance", nil))
 
@@ -59,5 +94,5 @@ func TestRouterLogsRequests(t *testing.T) {
 
 	fields := logs.All()[0].ContextMap()
 	assert.Equal(t, "/api/user/balance", fields["path"])
-	assert.EqualValues(t, http.StatusNotImplemented, fields["status"])
+	assert.EqualValues(t, http.StatusUnauthorized, fields["status"])
 }

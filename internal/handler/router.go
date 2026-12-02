@@ -8,7 +8,7 @@ import (
 	"github.com/DBoyev/go-musthave-diploma-tpl/internal/middleware"
 )
 
-func NewRouter(h *Handler) http.Handler {
+func NewRouter(h *Handler, tokens middleware.TokenParser) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.Logging(h.log))
@@ -16,10 +16,12 @@ func NewRouter(h *Handler) http.Handler {
 	r.Use(middleware.Gzip)
 
 	r.Route("/api/user", func(r chi.Router) {
-		r.Post("/register", h.notImplemented)
-		r.Post("/login", h.notImplemented)
+		r.Post("/register", h.register)
+		r.Post("/login", h.login)
 
 		r.Group(func(r chi.Router) {
+			r.Use(middleware.Auth(tokens))
+
 			r.Post("/orders", h.notImplemented)
 			r.Get("/orders", h.notImplemented)
 			r.Get("/balance", h.notImplemented)

@@ -35,24 +35,29 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadSources(t *testing.T) {
+	const sample = "sample"
+
 	full := Config{
 		RunAddress:     "example:9090",
 		DatabaseURI:    testDSN,
 		AccrualAddress: "http://accrual:8081",
+		AuthSecret:     sample,
 	}
 
-	fullArgs := []string{"-a=example:9090", "-d", testDSN, "-r=http://accrual:8081"}
+	fullArgs := []string{"-a=example:9090", "-d", testDSN, "-r=http://accrual:8081", "-s", sample}
 
 	fullEnv := map[string]string{
 		"RUN_ADDRESS":            "example:9090",
 		"DATABASE_URI":           testDSN,
 		"ACCRUAL_SYSTEM_ADDRESS": "http://accrual:8081",
+		envAuthSecret:            sample,
 	}
 
 	emptyEnv := map[string]string{
 		"RUN_ADDRESS":            "",
 		"DATABASE_URI":           "",
 		"ACCRUAL_SYSTEM_ADDRESS": "",
+		envAuthSecret:            "",
 	}
 
 	tests := []struct {
@@ -65,7 +70,7 @@ func TestLoadSources(t *testing.T) {
 		{name: "только окружение", env: fullEnv, want: full},
 		{
 			name: "окружение приоритетнее флага",
-			args: []string{"-a=flag:1", "-d=dbname=flag", "-r=http://flag:1"},
+			args: []string{"-a=flag:1", "-d=dbname=flag", "-r=http://flag:1", "-s=flag"},
 			env:  fullEnv,
 			want: full,
 		},
@@ -166,7 +171,7 @@ func TestLoadHelp(t *testing.T) {
 	require.ErrorIs(t, err, flag.ErrHelp)
 	assert.Equal(t, 0, ExitCode(err))
 
-	for _, want := range []string{"-a", "-d", "-r", "RUN_ADDRESS", "DATABASE_URI", "ACCRUAL_SYSTEM_ADDRESS"} {
+	for _, want := range []string{"-a", "-d", "-r", "-s", "RUN_ADDRESS", "DATABASE_URI", "ACCRUAL_SYSTEM_ADDRESS", envAuthSecret} {
 		assert.Contains(t, out.String(), want)
 	}
 }
@@ -181,6 +186,8 @@ func TestLoadErrorsDoNotLeakValues(t *testing.T) {
 	}{
 		{"строка подключения из флага", []string{"-d", marker, "-r=ftp://host"}, nil},
 		{"строка подключения из окружения", []string{"-r=ftp://host"}, map[string]string{"DATABASE_URI": marker}},
+		{"ключ подписи из флага", []string{"-d", testDSN, "-s", marker, "-r=ftp://host"}, nil},
+		{"ключ подписи из окружения", []string{"-d", testDSN, "-r=ftp://host"}, map[string]string{envAuthSecret: marker}},
 		{"некорректный адрес accrual", []string{"-d", testDSN, "-r", "ftp://" + marker}, nil},
 		{"некорректная переменная", []string{"-d", testDSN}, map[string]string{"ACCRUAL_SYSTEM_ADDRESS": "ftp://" + marker}},
 	}

@@ -14,6 +14,7 @@ const (
 	envRunAddress     = "RUN_ADDRESS"
 	envDatabaseURI    = "DATABASE_URI"
 	envAccrualAddress = "ACCRUAL_SYSTEM_ADDRESS"
+	envAuthSecret     = "AUTH_SECRET"
 )
 
 var (
@@ -26,6 +27,7 @@ type Config struct {
 	RunAddress     string
 	DatabaseURI    string
 	AccrualAddress string
+	AuthSecret     string
 }
 
 func Default() Config {
@@ -41,6 +43,7 @@ func Load(args []string, lookup LookupEnv, errOut io.Writer) (Config, error) {
 	fs.stringVar(&cfg.RunAddress, "a", envRunAddress, "`адрес` и порт запуска сервиса")
 	fs.stringVar(&cfg.DatabaseURI, "d", envDatabaseURI, "`строка` подключения к PostgreSQL (обязательна)")
 	fs.stringVar(&cfg.AccrualAddress, "r", envAccrualAddress, "`адрес` системы расчёта начислений")
+	fs.stringVar(&cfg.AuthSecret, "s", envAuthSecret, "`ключ` подписи токенов (пусто — случайный при каждом запуске)")
 
 	if err := fs.parse(args, lookup); err != nil {
 		return Config{}, err

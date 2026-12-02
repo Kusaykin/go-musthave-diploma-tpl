@@ -1,11 +1,25 @@
 package handler
 
-import "go.uber.org/zap"
+import (
+	"context"
+	"time"
 
-type Handler struct {
-	log *zap.Logger
+	"go.uber.org/zap"
+
+	"github.com/DBoyev/go-musthave-diploma-tpl/internal/model"
+)
+
+type UserService interface {
+	Register(ctx context.Context, cred model.Credentials) (string, error)
+	Login(ctx context.Context, cred model.Credentials) (string, error)
 }
 
-func New(log *zap.Logger) *Handler {
-	return &Handler{log: log}
+type Handler struct {
+	log      *zap.Logger
+	users    UserService
+	tokenTTL time.Duration
+}
+
+func New(log *zap.Logger, users UserService, tokenTTL time.Duration) *Handler {
+	return &Handler{log: log, users: users, tokenTTL: tokenTTL}
 }

@@ -38,6 +38,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	}
 
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize))
+	dec.DisallowUnknownFields()
 
 	if err := dec.Decode(dst); err != nil {
 		return err
