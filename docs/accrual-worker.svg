@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 800" width="1080" height="800" role="img" aria-labelledby="t d">
+<title id="t">Фоновый обработчик начислений «Гофермарт»</title>
+<desc id="d">Тикер запускает диспетчер, который читает из базы batch незавершённых заказов и раздаёт его воркерам через канал. Перед каждым запросом воркер проходит gate, затем клиент обращается к системе accrual. Ответ 429 закрывает gate для всех воркеров. Воркер, сделавший запрос, записывает результат в базу.</desc>
+<style>
+  svg { --bg:#ffffff; --card:#f7f8fa; --head:#1f3a5f; --headtx:#ffffff; --tx:#1c2430; --muted:#5b6675; --line:#c9d0da; --rel:#2f6fb5; --warn:#b45309; --ext:#0f766e; }
+  @media (prefers-color-scheme: dark) {
+    svg { --bg:#14181f; --card:#1d232d; --head:#2b4a75; --headtx:#f2f5f9; --tx:#e6eaf0; --muted:#9aa5b4; --line:#39424f; --rel:#6aa8e8; --warn:#f0a94a; --ext:#4fd1c0; }
+  }
+  .bg { fill:var(--bg); }
+  .card { fill:var(--card); stroke:var(--line); }
+  .ext { fill:var(--card); stroke:var(--ext); stroke-width:1.6; }
+  .gate { fill:var(--card); stroke:var(--warn); stroke-width:1.6; }
+  .head { fill:var(--head); }
+  .tname { fill:var(--headtx); font:600 14px -apple-system,"Segoe UI",Roboto,sans-serif; }
+  .name { fill:var(--tx); font:600 14px -apple-system,"Segoe UI",Roboto,sans-serif; text-anchor:middle; }
+  .sub { fill:var(--muted); font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; text-anchor:middle; }
+  .row { fill:var(--tx); font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .h1 { fill:var(--tx); font:600 18px -apple-system,"Segoe UI",Roboto,sans-serif; }
+  .p { fill:var(--muted); font:12.5px -apple-system,"Segoe UI",Roboto,sans-serif; }
+  .lbl { fill:var(--rel); font:600 12.5px -apple-system,"Segoe UI",Roboto,sans-serif; }
+  .wlbl { fill:var(--warn); font:600 12.5px -apple-system,"Segoe UI",Roboto,sans-serif; }
+  .rel { fill:none; stroke:var(--rel); stroke-width:1.6; }
+  .wrel { fill:none; stroke:var(--warn); stroke-width:1.6; stroke-dasharray:6 4; }
+  .tip { fill:var(--rel); }
+  .wtip { fill:var(--warn); }
+</style>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="tip" d="M0,0 L10,5 L0,10 z"/></marker>
+  <marker id="w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="wtip" d="M0,0 L10,5 L0,10 z"/></marker>
+</defs>
+<rect class="bg" width="1080" height="800"/>
+
+<text class="h1" x="40" y="56">Фоновый обработчик начислений</text>
+<text class="p" x="40" y="80">«Гофермарт» сам опрашивает accrual по каждому незавершённому заказу,</text>
+<text class="p" x="40" y="98">пока тот не получит конечный статус.</text>
+
+<!-- тикер -->
+<rect class="card" x="40" y="130" width="200" height="70" rx="8"/>
+<text class="name" x="140" y="160">Тикер</text>
+<text class="sub" x="140" y="182">ACCRUAL_POLL_INTERVAL</text>
+
+<!-- диспетчер -->
+<rect class="card" x="320" y="130" width="260" height="70" rx="8"/>
+<text class="name" x="450" y="160">Диспетчер</text>
+<text class="sub" x="450" y="182">batch — до 100 заказов</text>
+
+<!-- база: чтение -->
+<rect class="card" x="780" y="130" width="260" height="70" rx="8"/>
+<text class="name" x="910" y="160">PostgreSQL</text>
+<text class="sub" x="910" y="182">заказы в NEW / PROCESSING</text>
+
+<path class="rel" d="M240,165 H318" marker-end="url(#a)"/>
+<text class="lbl" x="262" y="155">тик</text>
+<path class="rel" d="M778,165 H582" marker-end="url(#a)"/>
+<text class="lbl" x="606" y="155">PendingOrders</text>
+<text class="p" x="606" y="184">сначала давно</text>
+<text class="p" x="606" y="200">не проверявшиеся</text>
+
+<text class="p" x="780" y="240">Следующий batch читается только после</text>
+<text class="p" x="780" y="258">обработки предыдущего, поэтому заказ</text>
+<text class="p" x="780" y="276">не попадает двум воркерам сразу.</text>
+
+<!-- канал -->
+<rect class="card" x="320" y="250" width="260" height="44" rx="22"/>
+<text class="name" x="450" y="277">канал заданий (без буфера)</text>
+<path class="rel" d="M450,200 V248" marker-end="url(#a)"/>
+
+<!-- воркеры -->
+<path class="rel" d="M450,294 V320 H270 V348" marker-end="url(#a)"/>
+<path class="rel" d="M450,294 V348" marker-end="url(#a)"/>
+<path class="rel" d="M450,320 H630 V348" marker-end="url(#a)"/>
+
+<rect class="card" x="200" y="350" width="140" height="60" rx="8"/>
+<text class="name" x="270" y="385">Воркер 1</text>
+<rect class="card" x="380" y="350" width="140" height="60" rx="8"/>
+<text class="name" x="450" y="385">Воркер 2</text>
+<text class="name" x="540" y="385">…</text>
+<rect class="card" x="560" y="350" width="140" height="60" rx="8"/>
+<text class="name" x="630" y="385">Воркер N</text>
+
+<text class="p" x="40" y="350">Число воркеров —</text>
+<text class="p" x="40" y="368">ACCRUAL_WORKERS,</text>
+<text class="p" x="40" y="386">но не больше</text>
+<text class="p" x="40" y="404">размера batch.</text>
+
+<!-- gate -->
+<path class="rel" d="M270,410 V448" marker-end="url(#a)"/>
+<path class="rel" d="M450,410 V448" marker-end="url(#a)"/>
+<path class="rel" d="M630,410 V448" marker-end="url(#a)"/>
+
+<rect class="gate" x="200" y="450" width="500" height="50" rx="8"/>
+<text class="name" x="450" y="472">gate.Wait(ctx)</text>
+<text class="sub" x="450" y="490">перед каждым запросом; общий для всех воркеров</text>
+
+<!-- клиент -->
+<path class="rel" d="M450,500 V538" marker-end="url(#a)"/>
+<rect class="card" x="320" y="540" width="260" height="50" rx="8"/>
+<text class="name" x="450" y="562">Клиент accrual</text>
+<text class="sub" x="450" y="580">client.Order(number)</text>
+
+<!-- accrual -->
+<path class="rel" d="M450,590 V638" marker-end="url(#a)"/>
+<rect class="ext" x="320" y="640" width="260" height="60" rx="8"/>
+<text class="name" x="450" y="666">Система accrual</text>
+<text class="sub" x="450" y="686">GET /api/orders/{number}</text>
+
+<!-- 429 -->
+<path class="wrel" d="M580,670 H760 V475 H702" marker-end="url(#w)"/>
+<text class="wlbl" x="774" y="540">429 → gate.Pause(Retry-After)</text>
+<text class="p" x="774" y="560">Новые запросы не начинает никто,</text>
+<text class="p" x="774" y="578">включая диспетчер. Заказ, получивший</text>
+<text class="p" x="774" y="596">429, не трогается и опрашивается</text>
+<text class="p" x="774" y="614">первым после паузы.</text>
+
+<!-- запись результата -->
+<path class="rel" d="M200,380 H185 V598" marker-end="url(#a)"/>
+<text class="lbl" x="40" y="520">результат</text>
+<text class="p" x="40" y="540">Ответ accrual</text>
+<text class="p" x="40" y="558">записывает воркер,</text>
+<text class="p" x="40" y="576">сделавший запрос.</text>
+
+<rect class="card" x="40" y="600" width="250" height="186" rx="8"/>
+<path class="head" d="M40,608 a8,8 0 0 1 8,-8 h234 a8,8 0 0 1 8,8 v20 h-250 z"/>
+<text class="tname" x="54" y="620">Запись результата в базу</text>
+<text class="row" x="54" y="650">204        → без изменений</text>
+<text class="row" x="54" y="670">REGISTERED → PROCESSING</text>
+<text class="row" x="54" y="690">PROCESSING → PROCESSING</text>
+<text class="row" x="54" y="710">INVALID    → INVALID</text>
+<text class="row" x="54" y="730">PROCESSED  → PROCESSED</text>
+<text class="row" x="54" y="752">  orders.accrual = сумма</text>
+<text class="row" x="54" y="772">  balances.current += сумма</text>
+
+<text class="p" x="320" y="730">5xx, сеть, таймаут — отметка проверки</text>
+<text class="p" x="320" y="748">и повтор на следующем круге.</text>
+</svg>

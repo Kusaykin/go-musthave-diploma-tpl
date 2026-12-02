@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/accrual"
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/auth"
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/config"
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/handler"
@@ -65,7 +66,23 @@ func run(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 		return err
 	}
 
-	return serve(ctx, cfg, log, router)
+	return serve(ctx, cfg, log, router, newProcessor(cfg, log, store))
+}
+
+type runner interface {
+	Run(ctx context.Context) error
+}
+
+func newProcessor(cfg config.Config, log *zap.Logger, store accrual.Store) runner {
+	if cfg.AccrualAddress == "" {
+		log.Warn("ACCRUAL_SYSTEM_ADDRESS is not set: accrual polling is disabled, orders will stay in NEW")
+
+		return nil
+	}
+
+	client := accrual.NewClient(cfg.AccrualAddress, accrual.DefaultTimeout)
+
+	return accrual.NewProcessor(client, store, cfg.AccrualPollInterval, cfg.AccrualWorkers, log)
 }
 
 type storage interface {
@@ -105,7 +122,7 @@ func openStorage(ctx context.Context, dsn string) (*repository.Storage, error) {
 	return repository.New(startCtx, dsn)
 }
 
-func serve(ctx context.Context, cfg config.Config, log *zap.Logger, router http.Handler) error {
+func serve(ctx context.Context, cfg config.Config, log *zap.Logger, router http.Handler, background runner) error {
 	ln, err := net.Listen("tcp", cfg.RunAddress)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -116,6 +133,19 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger, router http.
 	log.Info("gophermart started", append(startupFields(cfg), zap.String("listen", ln.Addr().String()))...)
 
 	g, gctx := errgroup.WithContext(ctx)
+
+	backgroundCtx, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopBackground()
+
+	if background != nil {
+		g.Go(func() error {
+			if err := background.Run(backgroundCtx); err != nil {
+				return fmt.Errorf("accrual processor: %w", err)
+			}
+
+			return nil
+		})
+	}
 
 	g.Go(func() error {
 		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
@@ -129,6 +159,8 @@ func serve(ctx context.Context, cfg config.Config, log *zap.Logger, router http.
 		<-gctx.Done()
 
 		log.Info("gophermart shutting down")
+
+		defer stopBackground()
 
 		return shutdown(srv, shutdownTimeout, log)
 	})
@@ -170,5 +202,7 @@ func startupFields(cfg config.Config) []zap.Field {
 		zap.Bool("accrual_configured", cfg.AccrualAddress != ""),
 		zap.String("accrual_address", cfg.AccrualAddress),
 		zap.Bool("auth_secret_configured", cfg.AuthSecret != ""),
+		zap.Duration("accrual_poll_interval", cfg.AccrualPollInterval),
+		zap.Int("accrual_workers", cfg.AccrualWorkers),
 	}
 }
