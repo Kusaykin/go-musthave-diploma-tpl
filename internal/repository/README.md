@@ -29,7 +29,7 @@
 | `postgres.go` | `Storage`, `New`, `Close`, применение миграций |
 | `users.go` | `CreateUser`, `UserByLogin` |
 | `orders.go` | `AddOrder`, `OrdersByUser` |
-| `balance.go` | `Balance`, `Withdraw` |
+| `balance.go` | `Balance`, `Withdraw`, `WithdrawalsByUser` |
 | `accrual.go` | `PendingOrders`, `TouchOrder`, `UpdateOrderStatus`, `ApplyAccrual` |
 
 ## Пользователи
@@ -112,6 +112,11 @@ COMMIT;
 - **При нехватке средств вставка откатывается** вместе с транзакцией: записи о списании не остаётся.
 - **Пользователя нет в базе** — вставка нарушает внешний ключ, результат `model.ErrUserNotFound`.
 - **Номер проверяется только среди списаний.** Таблица заказов на начисление не просматривается.
+
+`WithdrawalsByUser(ctx, userID)` возвращает списания пользователя:
+`ORDER BY processed_at DESC, id DESC` — от новых к старым, второй ключ делает порядок однозначным
+при совпавшем времени. Сумма читается из `numeric` строкой в `model.Money`. Нет списаний или нет
+такого пользователя — пустой результат без ошибки.
 
 ## Начисления
 

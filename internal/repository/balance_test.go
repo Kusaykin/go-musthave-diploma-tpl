@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -336,4 +337,98 @@ func TestWithdrawOnCancelledContext(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, model.ErrInsufficientFunds)
 	assert.NotErrorIs(t, err, model.ErrWithdrawalExists)
+}
+
+func TestWithdrawalsByUser(t *testing.T) {
+	s := newTestStorage(t)
+	ctx := testContext(t)
+	alice := model.UserID(addUser(t, s, "alice"))
+	bob := model.UserID(addUser(t, s, "bob"))
+
+	base := time.Date(2020, 12, 9, 12, 0, 0, 0, time.UTC)
+
+	insert := func(owner model.UserID, order, sum string, processedAt time.Time) {
+		t.Helper()
+
+		_, err := s.pool.Exec(ctx,
+			`INSERT INTO withdrawals (user_id, order_number, sum, processed_at)
+			 VALUES ($1::uuid, $2, $3::numeric, $4)`,
+			string(owner), order, sum, processedAt)
+		require.NoError(t, err)
+	}
+
+	insert(alice, "2377225624", "500", base)
+	insert(alice, "12345678903", "729.98", base.Add(2*time.Hour))
+	insert(alice, "9278923470", "0.01", base.Add(time.Hour))
+	insert(alice, "346436439", "42", base.Add(time.Hour))
+	insert(bob, "18", "10", base.Add(3*time.Hour))
+
+	withdrawals, err := s.WithdrawalsByUser(ctx, alice)
+	require.NoError(t, err)
+	require.Len(t, withdrawals, 4, "чужих списаний нет")
+
+	orders := make([]string, len(withdrawals))
+	for i, w := range withdrawals {
+		orders[i] = w.Order
+	}
+
+	assert.Equal(t, []string{"12345678903", "346436439", "9278923470", "2377225624"}, orders,
+		"от новых к старым; при равном времени — сначала добавленное позже")
+
+	assert.Equal(t, model.Money(72998), withdrawals[0].Sum, "дробная сумма читается без потери копеек")
+	assert.True(t, withdrawals[0].ProcessedAt.Equal(base.Add(2*time.Hour)))
+	assert.Equal(t, model.Money(1), withdrawals[2].Sum)
+	assert.Equal(t, model.Money(50000), withdrawals[3].Sum)
+
+	theirs, err := s.WithdrawalsByUser(ctx, bob)
+	require.NoError(t, err)
+	require.Len(t, theirs, 1)
+	assert.Equal(t, "18", theirs[0].Order)
+}
+
+func TestWithdrawalsByUserEmpty(t *testing.T) {
+	s := newTestStorage(t)
+	ctx := testContext(t)
+	alice := model.UserID(addUser(t, s, "alice"))
+
+	withdrawals, err := s.WithdrawalsByUser(ctx, alice)
+	require.NoError(t, err)
+	assert.Empty(t, withdrawals)
+
+	withdrawals, err = s.WithdrawalsByUser(ctx, missingUser)
+	require.NoError(t, err)
+	assert.Empty(t, withdrawals, "неизвестный пользователь — пустой список, не ошибка")
+}
+
+func TestWithdrawalsByUserAfterWithdraw(t *testing.T) {
+	s := newTestStorage(t)
+	ctx := testContext(t)
+	alice := model.UserID(addUser(t, s, "alice"))
+
+	setBalance(t, s, alice, "1000", "0")
+
+	require.NoError(t, s.Withdraw(ctx, alice, "2377225624", 70000))
+	require.NoError(t, s.Withdraw(ctx, alice, "12345678903", 2998))
+	require.ErrorIs(t, s.Withdraw(ctx, alice, "9278923470", 99999), model.ErrInsufficientFunds)
+
+	withdrawals, err := s.WithdrawalsByUser(ctx, alice)
+	require.NoError(t, err)
+	require.Len(t, withdrawals, 2, "неудавшееся списание в историю не попадает")
+
+	assert.Equal(t, "12345678903", withdrawals[0].Order, "последнее списание — первое")
+	assert.Equal(t, model.Money(2998), withdrawals[0].Sum)
+	assert.Equal(t, "2377225624", withdrawals[1].Order)
+	assert.Equal(t, model.Money(70000), withdrawals[1].Sum)
+	assert.WithinDuration(t, time.Now(), withdrawals[0].ProcessedAt, time.Minute)
+}
+
+func TestWithdrawalsByUserOnCancelledContext(t *testing.T) {
+	s := newTestStorage(t)
+	alice := model.UserID(addUser(t, s, "alice"))
+
+	ctx, cancel := context.WithCancel(testContext(t))
+	cancel()
+
+	_, err := s.WithdrawalsByUser(ctx, alice)
+	require.Error(t, err)
 }

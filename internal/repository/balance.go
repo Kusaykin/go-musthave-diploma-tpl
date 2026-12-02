@@ -76,3 +76,41 @@ func (s *Storage) Withdraw(ctx context.Context, userID model.UserID, order strin
 
 	return nil
 }
+
+func (s *Storage) WithdrawalsByUser(ctx context.Context, userID model.UserID) ([]model.Withdrawal, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT order_number, sum::text, processed_at
+		   FROM withdrawals
+		  WHERE user_id = $1::uuid
+		  ORDER BY processed_at DESC, id DESC`,
+		string(userID))
+	if err != nil {
+		return nil, fmt.Errorf("withdrawals by user: query: %w", err)
+	}
+	defer rows.Close()
+
+	var withdrawals []model.Withdrawal
+
+	for rows.Next() {
+		var (
+			withdrawal model.Withdrawal
+			sum        string
+		)
+
+		if err := rows.Scan(&withdrawal.Order, &sum, &withdrawal.ProcessedAt); err != nil {
+			return nil, fmt.Errorf("withdrawals by user: scan: %w", err)
+		}
+
+		if withdrawal.Sum, err = model.ParseMoney(sum); err != nil {
+			return nil, fmt.Errorf("withdrawals by user: sum of order %s: %w", withdrawal.Order, err)
+		}
+
+		withdrawals = append(withdrawals, withdrawal)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("withdrawals by user: rows: %w", err)
+	}
+
+	return withdrawals, nil
+}

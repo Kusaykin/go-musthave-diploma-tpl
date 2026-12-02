@@ -2,11 +2,13 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,6 +30,16 @@ type fakeBalance struct {
 
 	withdrawErr error
 	withdrawals []withdrawCall
+
+	list      []model.Withdrawal
+	listErr   error
+	listCalls []model.UserID
+}
+
+func (f *fakeBalance) Withdrawals(_ context.Context, userID model.UserID) ([]model.Withdrawal, error) {
+	f.listCalls = append(f.listCalls, userID)
+
+	return f.list, f.listErr
 }
 
 func (f *fakeBalance) Withdraw(_ context.Context, userID model.UserID, req model.WithdrawRequest) error {
@@ -283,4 +295,104 @@ func TestWithdrawLogsInternalError(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.Equal(t, 1, logs.Len())
 	assert.Equal(t, "withdraw", logs.All()[0].Message)
+}
+
+func withdrawalsRequest() *http.Request {
+	req := httptest.NewRequest(http.MethodGet, "/api/user/withdrawals", nil)
+	req.Header.Set("Authorization", "Bearer "+goodToken)
+
+	return req
+}
+
+func TestListWithdrawals(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*60*60)
+
+	balance := &fakeBalance{list: []model.Withdrawal{
+		{Order: "2377225624", Sum: 50000, ProcessedAt: time.Date(2020, 12, 9, 16, 9, 57, 0, msk)},
+		{Order: "12345678903", Sum: 10055, ProcessedAt: time.Date(2020, 12, 8, 10, 0, 0, 0, msk)},
+		{Order: "0000", Sum: 1, ProcessedAt: time.Date(2020, 12, 7, 10, 0, 0, 0, msk)},
+	}}
+	router := newTestRouterWith(zap.NewNop(), Services{Balances: balance})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, withdrawalsRequest())
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.Equal(t, []model.UserID{testUser}, balance.listCalls, "списания запрашиваются для пользователя из токена")
+
+	assert.JSONEq(t, `[
+		{"order": "2377225624", "sum": 500, "processed_at": "2020-12-09T16:09:57+03:00"},
+		{"order": "12345678903", "sum": 100.55, "processed_at": "2020-12-08T10:00:00+03:00"},
+		{"order": "0000", "sum": 0.01, "processed_at": "2020-12-07T10:00:00+03:00"}
+	]`, rec.Body.String())
+
+	var got []map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got, 3)
+
+	orders := make([]string, len(got))
+
+	for i, item := range got {
+		orders[i], _ = item["order"].(string)
+
+		processed, _ := item["processed_at"].(string)
+		_, err := time.Parse(time.RFC3339, processed)
+		assert.NoError(t, err, "дата в RFC3339")
+
+		assert.IsType(t, float64(0), item["sum"], "сумма — JSON-число")
+	}
+
+	assert.Equal(t, []string{"2377225624", "12345678903", "0000"}, orders, "порядок от сервиса сохраняется")
+}
+
+func TestListWithdrawalsEmpty(t *testing.T) {
+	for name, list := range map[string][]model.Withdrawal{"nil": nil, "пустой срез": {}} {
+		t.Run(name, func(t *testing.T) {
+			router := newTestRouterWith(zap.NewNop(), Services{Balances: &fakeBalance{list: list}})
+
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, withdrawalsRequest())
+
+			assert.Equal(t, http.StatusNoContent, rec.Code)
+			assert.Empty(t, rec.Body.String())
+			assert.Empty(t, rec.Header().Get("Content-Type"))
+		})
+	}
+}
+
+func TestListWithdrawalsInternalError(t *testing.T) {
+	core, logs := observer.New(zap.ErrorLevel)
+	router := newTestRouterWith(zap.New(core), Services{Balances: &fakeBalance{listErr: errors.New("boom")}})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, withdrawalsRequest())
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Empty(t, rec.Body.String())
+	require.Equal(t, 1, logs.Len())
+	assert.Equal(t, "list withdrawals", logs.All()[0].Message)
+}
+
+func TestListWithdrawalsRequiresToken(t *testing.T) {
+	balance := &fakeBalance{}
+	router := newTestRouterWith(zap.NewNop(), Services{Balances: balance})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/user/withdrawals", nil))
+
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Empty(t, balance.listCalls)
+}
+
+func TestListWithdrawalsWithoutUserInContext(t *testing.T) {
+	balance := &fakeBalance{}
+	h := New(zap.NewNop(), Services{Balances: balance}, testTokenTTL)
+
+	rec := httptest.NewRecorder()
+	h.listWithdrawals(rec, withdrawalsRequest())
+
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Empty(t, balance.listCalls)
 }

@@ -568,6 +568,32 @@ func TestWithdrawEndToEnd(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnprocessableEntity, withdraw(token, `{"order": "12345678903", "sum": 249.5}`),
 		"повтор успешного списания при пустом балансе — 422, а не 402")
+
+	req, err := http.NewRequest(http.MethodGet, base+"/api/user/withdrawals", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", token)
+
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var history []struct {
+		Order       string    `json:"order"`
+		Sum         float64   `json:"sum"`
+		ProcessedAt time.Time `json:"processed_at"`
+	}
+
+	require.NoError(t, json.Unmarshal(body, &history))
+	require.Len(t, history, 2, "в истории только успешные списания")
+	assert.Equal(t, "12345678903", history[0].Order, "от новых к старым")
+	assert.InDelta(t, 249.5, history[0].Sum, 1e-9)
+	assert.Equal(t, "2377225624", history[1].Order)
+	assert.InDelta(t, 751, history[1].Sum, 1e-9)
+	assert.False(t, history[0].ProcessedAt.IsZero())
 }
 
 func TestTokenSurvivesRestartWithSameSigning(t *testing.T) {

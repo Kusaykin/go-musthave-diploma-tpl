@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/luhn"
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
@@ -10,6 +11,7 @@ import (
 type BalanceStore interface {
 	Balance(ctx context.Context, userID model.UserID) (model.Balance, error)
 	Withdraw(ctx context.Context, userID model.UserID, order string, sum model.Money) error
+	WithdrawalsByUser(ctx context.Context, userID model.UserID) ([]model.Withdrawal, error)
 }
 
 type Balances struct {
@@ -44,4 +46,13 @@ func (s *Balances) Withdraw(ctx context.Context, userID model.UserID, req model.
 	}
 
 	return nil
+}
+
+func (s *Balances) Withdrawals(ctx context.Context, userID model.UserID) ([]model.Withdrawal, error) {
+	withdrawals, err := s.store.WithdrawalsByUser(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list withdrawals: %w", err)
+	}
+
+	return withdrawals, nil
 }

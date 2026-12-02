@@ -24,6 +24,16 @@ type fakeBalanceStore struct {
 
 	withdrawErr error
 	withdrawals []withdrawCall
+
+	list      []model.Withdrawal
+	listErr   error
+	listCalls []model.UserID
+}
+
+func (f *fakeBalanceStore) WithdrawalsByUser(_ context.Context, userID model.UserID) ([]model.Withdrawal, error) {
+	f.listCalls = append(f.listCalls, userID)
+
+	return f.list, f.listErr
 }
 
 func (f *fakeBalanceStore) Withdraw(_ context.Context, userID model.UserID, order string, sum model.Money) error {
@@ -129,4 +139,30 @@ func TestWithdrawStoreErrors(t *testing.T) {
 		require.ErrorIs(t, err, errBoom)
 		assert.ErrorContains(t, err, "withdraw")
 	})
+}
+
+func TestWithdrawals(t *testing.T) {
+	want := []model.Withdrawal{{Order: "2377225624", Sum: 50000}, {Order: "12345678903", Sum: 1}}
+	store := &fakeBalanceStore{list: want}
+
+	got, err := NewBalances(store).Withdrawals(t.Context(), aliceID)
+
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "состав и порядок не меняются")
+	assert.Equal(t, []model.UserID{aliceID}, store.listCalls)
+}
+
+func TestWithdrawalsEmpty(t *testing.T) {
+	got, err := NewBalances(&fakeBalanceStore{}).Withdrawals(t.Context(), aliceID)
+
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+func TestWithdrawalsStoreError(t *testing.T) {
+	got, err := NewBalances(&fakeBalanceStore{listErr: errBoom}).Withdrawals(t.Context(), aliceID)
+
+	require.ErrorIs(t, err, errBoom)
+	assert.ErrorContains(t, err, "list withdrawals")
+	assert.Nil(t, got)
 }

@@ -26,13 +26,9 @@ func NewRouter(h *Handler, tokens middleware.TokenParser) http.Handler {
 			r.Get("/orders", h.listOrders)
 			r.Get("/balance", h.getBalance)
 			r.Post("/balance/withdraw", h.withdraw)
-			r.Get("/withdrawals", h.notImplemented)
+			r.Get("/withdrawals", h.listWithdrawals)
 		})
 	})
 
 	return r
-}
-
-func (h *Handler) notImplemented(w http.ResponseWriter, _ *http.Request) {
-	w.WriteHeader(http.StatusNotImplemented)
 }

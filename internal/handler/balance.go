@@ -58,3 +58,24 @@ func (h *Handler) withdraw(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "withdraw", err)
 	}
 }
+
+func (h *Handler) listWithdrawals(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserID(r.Context())
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	withdrawals, err := h.balances.Withdrawals(r.Context(), userID)
+	if err != nil {
+		h.internalError(w, "list withdrawals", err)
+		return
+	}
+
+	if len(withdrawals) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	h.writeJSON(w, http.StatusOK, withdrawals)
+}
