@@ -60,7 +60,11 @@ func (fakeParser) Parse(token string) (model.UserID, error) {
 }
 
 func newTestRouter(log *zap.Logger, users UserService) http.Handler {
-	return NewRouter(New(log, users, testTokenTTL), fakeParser{})
+	return newTestRouterWith(log, Services{Users: users, Orders: &fakeOrders{}})
+}
+
+func newTestRouterWith(log *zap.Logger, svc Services) http.Handler {
+	return NewRouter(New(log, svc, testTokenTTL), fakeParser{})
 }
 
 func credBody(login, value string) string {

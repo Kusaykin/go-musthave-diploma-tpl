@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,43 +16,7 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/config"
-	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
-
-type memoryStore struct {
-	mu    sync.Mutex
-	users map[string]model.User
-}
-
-func (m *memoryStore) CreateUser(_ context.Context, login, hash string) (model.UserID, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if _, ok := m.users[login]; ok {
-		return "", model.ErrLoginTaken
-	}
-
-	if m.users == nil {
-		m.users = map[string]model.User{}
-	}
-
-	id := model.UserID(fmt.Sprintf("00000000-0000-4000-8000-%012d", len(m.users)+1))
-	m.users[login] = model.User{ID: id, Login: login, PasswordHash: hash}
-
-	return id, nil
-}
-
-func (m *memoryStore) UserByLogin(_ context.Context, login string) (model.User, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	user, ok := m.users[login]
-	if !ok {
-		return model.User{}, model.ErrUserNotFound
-	}
-
-	return user, nil
-}
 
 const unreachableDSN = "host=127.0.0.1 port=1 dbname=gophermart sslmode=disable connect_timeout=1"
 
@@ -350,6 +313,46 @@ func TestRegisterLoginAndProtectedRoute(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestUploadOrderEndToEnd(t *testing.T) {
+	r := startServe(t)
+	base := "http://" + r.addr
+
+	register := func(login string) string {
+		resp, err := http.Post(base+"/api/user/register", "application/json", credBody(login, "qwerty"))
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		return resp.Header.Get("Authorization")
+	}
+
+	upload := func(token, contentType, body string) int {
+		req, err := http.NewRequest(http.MethodPost, base+"/api/user/orders", strings.NewReader(body))
+		require.NoError(t, err)
+
+		if token != "" {
+			req.Header.Set("Authorization", token)
+		}
+
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+
+		return status(t, http.DefaultClient, req)
+	}
+
+	alice := register("alice")
+	bob := register("bob")
+
+	assert.Equal(t, http.StatusAccepted, upload(alice, "text/plain", "12345678903"), "новый номер")
+	assert.Equal(t, http.StatusOK, upload(alice, "text/plain", "12345678903\n"), "повтор тем же пользователем")
+	assert.Equal(t, http.StatusConflict, upload(bob, "text/plain", "12345678903"), "номер другого пользователя")
+	assert.Equal(t, http.StatusUnprocessableEntity, upload(alice, "text/plain", "12345678904"), "не проходит Луна")
+	assert.Equal(t, http.StatusBadRequest, upload(alice, "text/plain", ""), "пустое тело")
+	assert.Equal(t, http.StatusBadRequest, upload(alice, "application/json", "12345678903"), "другой тип содержимого")
+	assert.Equal(t, http.StatusUnauthorized, upload("", "text/plain", "12345678903"), "без токена")
 }
 
 func TestTokenSurvivesRestartWithSameSigning(t *testing.T) {
