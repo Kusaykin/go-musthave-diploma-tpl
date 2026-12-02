@@ -26,3 +26,35 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "get balance", err)
 	}
 }
+
+func (h *Handler) withdraw(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserID(r.Context())
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	var req model.WithdrawRequest
+
+	if err := readJSON(w, r, &req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	err := h.balances.Withdraw(r.Context(), userID, req)
+
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusOK)
+	case errors.Is(err, model.ErrWithdrawalFormat):
+		w.WriteHeader(http.StatusBadRequest)
+	case errors.Is(err, model.ErrUserNotFound):
+		w.WriteHeader(http.StatusUnauthorized)
+	case errors.Is(err, model.ErrInsufficientFunds):
+		w.WriteHeader(http.StatusPaymentRequired)
+	case errors.Is(err, model.ErrInvalidOrderNumber), errors.Is(err, model.ErrWithdrawalExists):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	default:
+		h.internalError(w, "withdraw", err)
+	}
+}

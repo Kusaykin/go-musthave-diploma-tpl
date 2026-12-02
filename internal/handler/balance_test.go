@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,10 +16,24 @@ import (
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
 
+type withdrawCall struct {
+	userID model.UserID
+	req    model.WithdrawRequest
+}
+
 type fakeBalance struct {
 	balance model.Balance
 	err     error
 	calls   []model.UserID
+
+	withdrawErr error
+	withdrawals []withdrawCall
+}
+
+func (f *fakeBalance) Withdraw(_ context.Context, userID model.UserID, req model.WithdrawRequest) error {
+	f.withdrawals = append(f.withdrawals, withdrawCall{userID, req})
+
+	return f.withdrawErr
 }
 
 func (f *fakeBalance) Get(_ context.Context, userID model.UserID) (model.Balance, error) {
@@ -109,4 +124,163 @@ func TestGetBalanceWithoutUserInContext(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.Empty(t, balance.calls)
+}
+
+func withdrawRequest(body, contentType string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/api/user/balance/withdraw", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+goodToken)
+
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+
+	return req
+}
+
+func TestWithdraw(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		err  error
+		want int
+		req  *model.WithdrawRequest
+	}{
+		{
+			name: "пример из спецификации", body: `{"order": "2377225624", "sum": 751}`,
+			want: http.StatusOK, req: &model.WithdrawRequest{Order: "2377225624", Sum: 75100},
+		},
+		{
+			name: "одна копейка", body: `{"order": "2377225624", "sum": 0.01}`,
+			want: http.StatusOK, req: &model.WithdrawRequest{Order: "2377225624", Sum: 1},
+		},
+		{
+			name: "дробная сумма", body: `{"order": "2377225624", "sum": 100.55}`,
+			want: http.StatusOK, req: &model.WithdrawRequest{Order: "2377225624", Sum: 10055},
+		},
+		{
+			name: "недостаточно средств", body: `{"order": "2377225624", "sum": 751}`,
+			err: model.ErrInsufficientFunds, want: http.StatusPaymentRequired,
+			req: &model.WithdrawRequest{Order: "2377225624", Sum: 75100},
+		},
+		{
+			name: "номер не проходит проверку", body: `{"order": "2377225625", "sum": 751}`,
+			err: model.ErrInvalidOrderNumber, want: http.StatusUnprocessableEntity,
+			req: &model.WithdrawRequest{Order: "2377225625", Sum: 75100},
+		},
+		{
+			name: "списание на этот номер уже было", body: `{"order": "2377225624", "sum": 751}`,
+			err: model.ErrWithdrawalExists, want: http.StatusUnprocessableEntity,
+			req: &model.WithdrawRequest{Order: "2377225624", Sum: 75100},
+		},
+		{
+			name: "пользователя нет в базе", body: `{"order": "2377225624", "sum": 751}`,
+			err: model.ErrUserNotFound, want: http.StatusUnauthorized,
+			req: &model.WithdrawRequest{Order: "2377225624", Sum: 75100},
+		},
+		{
+			name: "нулевая сумма", body: `{"order": "2377225624", "sum": 0}`,
+			err: model.ErrWithdrawalFormat, want: http.StatusBadRequest,
+			req: &model.WithdrawRequest{Order: "2377225624"},
+		},
+		{
+			name: "нет поля sum", body: `{"order": "2377225624"}`,
+			err: model.ErrWithdrawalFormat, want: http.StatusBadRequest,
+			req: &model.WithdrawRequest{Order: "2377225624"},
+		},
+		{
+			name: "сумма меньше полкопейки", body: `{"order": "2377225624", "sum": 0.004}`,
+			err: model.ErrWithdrawalFormat, want: http.StatusBadRequest,
+			req: &model.WithdrawRequest{Order: "2377225624"},
+		},
+		{
+			name: "нет поля order", body: `{"sum": 751}`,
+			err: model.ErrWithdrawalFormat, want: http.StatusBadRequest,
+			req: &model.WithdrawRequest{Sum: 75100},
+		},
+		{
+			name: "пустой объект", body: `{}`,
+			err: model.ErrWithdrawalFormat, want: http.StatusBadRequest, req: &model.WithdrawRequest{},
+		},
+		{
+			name: "внутренняя ошибка", body: `{"order": "2377225624", "sum": 751}`,
+			err: errors.New("boom"), want: http.StatusInternalServerError,
+			req: &model.WithdrawRequest{Order: "2377225624", Sum: 75100},
+		},
+		{name: "сумма больше предела", body: `{"order": "2377225624", "sum": 10000000000000}`, want: http.StatusBadRequest},
+		{name: "отрицательная сумма", body: `{"order": "2377225624", "sum": -1}`, want: http.StatusBadRequest},
+		{name: "сумма строкой", body: `{"order": "2377225624", "sum": "751"}`, want: http.StatusBadRequest},
+		{name: "номер числом", body: `{"order": 2377225624, "sum": 751}`, want: http.StatusBadRequest},
+		{name: "лишнее поле", body: `{"order": "2377225624", "sum": 751, "extra": 1}`, want: http.StatusBadRequest},
+		{name: "не JSON", body: `order=2377225624`, want: http.StatusBadRequest},
+		{name: "пустое тело", body: ``, want: http.StatusBadRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			balance := &fakeBalance{withdrawErr: tt.err}
+			router := newTestRouterWith(zap.NewNop(), Services{Balances: balance})
+
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, withdrawRequest(tt.body, "application/json"))
+
+			assert.Equal(t, tt.want, rec.Code)
+			assert.Empty(t, rec.Body.String())
+
+			if tt.req == nil {
+				assert.Empty(t, balance.withdrawals, "некорректный запрос не доходит до сервиса")
+				return
+			}
+
+			assert.Equal(t, []withdrawCall{{testUser, *tt.req}}, balance.withdrawals)
+		})
+	}
+}
+
+func TestWithdrawRequiresJSONContentType(t *testing.T) {
+	balance := &fakeBalance{}
+	router := newTestRouterWith(zap.NewNop(), Services{Balances: balance})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, withdrawRequest(`{"order": "2377225624", "sum": 751}`, "text/plain"))
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Empty(t, balance.withdrawals)
+}
+
+func TestWithdrawRequiresToken(t *testing.T) {
+	balance := &fakeBalance{}
+	router := newTestRouterWith(zap.NewNop(), Services{Balances: balance})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/user/balance/withdraw",
+		strings.NewReader(`{"order": "2377225624", "sum": 751}`))
+	req.Header.Set("Content-Type", "application/json")
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Empty(t, balance.withdrawals)
+}
+
+func TestWithdrawWithoutUserInContext(t *testing.T) {
+	balance := &fakeBalance{}
+	h := New(zap.NewNop(), Services{Balances: balance}, testTokenTTL)
+
+	rec := httptest.NewRecorder()
+	h.withdraw(rec, withdrawRequest(`{"order": "2377225624", "sum": 751}`, "application/json"))
+
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Empty(t, balance.withdrawals)
+}
+
+func TestWithdrawLogsInternalError(t *testing.T) {
+	core, logs := observer.New(zap.ErrorLevel)
+	router := newTestRouterWith(zap.New(core), Services{Balances: &fakeBalance{withdrawErr: errors.New("boom")}})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, withdrawRequest(`{"order": "2377225624", "sum": 751}`, "application/json"))
+
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Equal(t, 1, logs.Len())
+	assert.Equal(t, "withdraw", logs.All()[0].Message)
 }

@@ -36,3 +36,43 @@ func (s *Storage) Balance(ctx context.Context, userID model.UserID) (model.Balan
 
 	return balance, nil
 }
+
+func (s *Storage) Withdraw(ctx context.Context, userID model.UserID, order string, sum model.Money) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("withdraw: begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	_, err = tx.Exec(ctx,
+		`INSERT INTO withdrawals (user_id, order_number, sum) VALUES ($1::uuid, $2, $3::numeric)`,
+		string(userID), order, sum.String())
+
+	switch {
+	case isUniqueViolation(err):
+		return model.ErrWithdrawalExists
+	case isForeignKeyViolation(err):
+		return model.ErrUserNotFound
+	case err != nil:
+		return fmt.Errorf("withdraw: insert withdrawal: %w", err)
+	}
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE balances
+		    SET current = current - $2::numeric, withdrawn = withdrawn + $2::numeric
+		  WHERE user_id = $1::uuid AND current >= $2::numeric`,
+		string(userID), sum.String())
+	if err != nil {
+		return fmt.Errorf("withdraw: update balance: %w", err)
+	}
+
+	if tag.RowsAffected() == 0 {
+		return model.ErrInsufficientFunds
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("withdraw: commit: %w", err)
+	}
+
+	return nil
+}

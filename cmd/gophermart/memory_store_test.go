@@ -11,9 +11,51 @@ import (
 )
 
 type memoryStore struct {
-	mu     sync.Mutex
-	users  map[string]model.User
-	orders []model.Order
+	mu       sync.Mutex
+	users    map[string]model.User
+	orders   []model.Order
+	balances map[model.UserID]model.Balance
+	spent    map[string]bool
+}
+
+func (m *memoryStore) credit(login string, sum model.Money) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	id := m.users[login].ID
+	b := m.balances[id]
+	b.Current += sum
+
+	if m.balances == nil {
+		m.balances = map[model.UserID]model.Balance{}
+	}
+
+	m.balances[id] = b
+}
+
+func (m *memoryStore) Withdraw(_ context.Context, userID model.UserID, order string, sum model.Money) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.spent[order] {
+		return model.ErrWithdrawalExists
+	}
+
+	b := m.balances[userID]
+	if b.Current < sum {
+		return model.ErrInsufficientFunds
+	}
+
+	if m.spent == nil {
+		m.spent = map[string]bool{}
+	}
+
+	m.spent[order] = true
+	b.Current -= sum
+	b.Withdrawn += sum
+	m.balances[userID] = b
+
+	return nil
 }
 
 func (m *memoryStore) Balance(_ context.Context, userID model.UserID) (model.Balance, error) {
@@ -22,7 +64,7 @@ func (m *memoryStore) Balance(_ context.Context, userID model.UserID) (model.Bal
 
 	for _, u := range m.users {
 		if u.ID == userID {
-			return model.Balance{}, nil
+			return m.balances[userID], nil
 		}
 	}
 

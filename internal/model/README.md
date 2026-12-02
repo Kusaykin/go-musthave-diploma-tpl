@@ -64,3 +64,4 @@
 | `ErrInvalidOrderNumber` | номер заказа не проходит проверку |
 | `ErrInsufficientFunds` | на счету недостаточно средств |
 | `ErrWithdrawalExists` | списание в счёт этого заказа уже было |
+| `ErrWithdrawalFormat` | в запросе на списание нет номера заказа или сумма не больше нуля |

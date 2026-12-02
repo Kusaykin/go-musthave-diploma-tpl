@@ -24,7 +24,7 @@ func TestRouterRoutes(t *testing.T) {
 		{http.MethodPost, "/api/user/orders", http.StatusBadRequest},
 		{http.MethodGet, "/api/user/orders", http.StatusNoContent},
 		{http.MethodGet, "/api/user/balance", http.StatusOK},
-		{http.MethodPost, "/api/user/balance/withdraw", http.StatusNotImplemented},
+		{http.MethodPost, "/api/user/balance/withdraw", http.StatusBadRequest},
 		{http.MethodGet, "/api/user/withdrawals", http.StatusNotImplemented},
 
 		{http.MethodGet, "/api/user/register", http.StatusMethodNotAllowed},

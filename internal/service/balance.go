@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/luhn"
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
 
 type BalanceStore interface {
 	Balance(ctx context.Context, userID model.UserID) (model.Balance, error)
+	Withdraw(ctx context.Context, userID model.UserID, order string, sum model.Money) error
 }
 
 type Balances struct {
@@ -25,4 +27,21 @@ func (s *Balances) Get(ctx context.Context, userID model.UserID) (model.Balance,
 	}
 
 	return balance, nil
+}
+
+func (s *Balances) Withdraw(ctx context.Context, userID model.UserID, req model.WithdrawRequest) error {
+	if req.Order == "" || req.Sum <= 0 {
+		return model.ErrWithdrawalFormat
+	}
+
+	if len(req.Order) > maxOrderNumberLen || !luhn.Valid(req.Order) {
+		return model.ErrInvalidOrderNumber
+	}
+
+	err := s.store.Withdraw(ctx, userID, req.Order, req.Sum)
+	if err != nil {
+		return wrapUnlessDomain("withdraw", err, model.ErrInsufficientFunds, model.ErrWithdrawalExists, model.ErrUserNotFound)
+	}
+
+	return nil
 }

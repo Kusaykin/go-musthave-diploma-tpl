@@ -510,6 +510,66 @@ func TestUploadOrderEndToEnd(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, code)
 }
 
+func TestWithdrawEndToEnd(t *testing.T) {
+	r := startServe(t)
+	base := "http://" + r.addr
+
+	resp, err := http.Post(base+"/api/user/register", "application/json", credBody("alice", "qwerty"))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	token := resp.Header.Get("Authorization")
+	require.NotEmpty(t, token)
+
+	withdraw := func(auth, body string) int {
+		req, err := http.NewRequest(http.MethodPost, base+"/api/user/balance/withdraw", strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+
+		return status(t, http.DefaultClient, req)
+	}
+
+	balance := func() string {
+		req, err := http.NewRequest(http.MethodGet, base+"/api/user/balance", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", token)
+
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+
+		defer resp.Body.Close()
+
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		return string(body)
+	}
+
+	assert.Equal(t, http.StatusPaymentRequired, withdraw(token, `{"order": "2377225624", "sum": 751}`), "баланс пуст")
+
+	r.store.credit("alice", 100050)
+
+	assert.Equal(t, http.StatusOK, withdraw(token, `{"order": "2377225624", "sum": 751}`))
+	assert.JSONEq(t, `{"current": 249.5, "withdrawn": 751}`, balance())
+
+	assert.Equal(t, http.StatusUnprocessableEntity, withdraw(token, `{"order": "2377225624", "sum": 1}`), "повтор номера")
+	assert.Equal(t, http.StatusUnprocessableEntity, withdraw(token, `{"order": "2377225625", "sum": 1}`), "не проходит Луна")
+	assert.Equal(t, http.StatusPaymentRequired, withdraw(token, `{"order": "12345678903", "sum": 249.51}`), "на копейку больше остатка")
+	assert.Equal(t, http.StatusBadRequest, withdraw(token, `{"order": "12345678903", "sum": 0}`), "нулевая сумма")
+	assert.Equal(t, http.StatusBadRequest, withdraw(token, `{"order": "12345678903"}`), "нет суммы")
+	assert.Equal(t, http.StatusUnauthorized, withdraw("", `{"order": "12345678903", "sum": 1}`), "без токена")
+
+	assert.Equal(t, http.StatusOK, withdraw(token, `{"order": "12345678903", "sum": 249.5}`), "весь остаток")
+	assert.JSONEq(t, `{"current": 0, "withdrawn": 1000.5}`, balance())
+
+	assert.Equal(t, http.StatusUnprocessableEntity, withdraw(token, `{"order": "12345678903", "sum": 249.5}`),
+		"повтор успешного списания при пустом балансе — 422, а не 402")
+}
+
 func TestTokenSurvivesRestartWithSameSigning(t *testing.T) {
 	first := startServe(t)
 

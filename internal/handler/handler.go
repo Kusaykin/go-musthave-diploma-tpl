@@ -21,6 +21,7 @@ type OrderService interface {
 
 type BalanceService interface {
 	Get(ctx context.Context, userID model.UserID) (model.Balance, error)
+	Withdraw(ctx context.Context, userID model.UserID, req model.WithdrawRequest) error
 }
 
 type Services struct {
