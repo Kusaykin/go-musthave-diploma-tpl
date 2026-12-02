@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/model"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
 
 func TestCreateUser(t *testing.T) {

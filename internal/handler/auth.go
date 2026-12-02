@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/middleware"
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/model"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/middleware"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
 
 type authFunc func(ctx context.Context, cred model.Credentials) (string, error)

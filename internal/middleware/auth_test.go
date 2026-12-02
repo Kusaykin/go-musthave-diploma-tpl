@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/model"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
 
 const (

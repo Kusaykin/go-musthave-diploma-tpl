@@ -14,12 +14,12 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/auth"
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/config"
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/handler"
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/logger"
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/repository"
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/service"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/auth"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/config"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/handler"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/logger"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/repository"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/service"
 )
 
 const (

@@ -6,7 +6,7 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/model"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
 
 type UserService interface {

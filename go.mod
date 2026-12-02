@@ -1,4 +1,4 @@
-module github.com/DBoyev/go-musthave-diploma-tpl
+module github.com/Kusaykin/go-musthave-diploma-tpl
 
 go 1.26
 

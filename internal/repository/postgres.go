@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"github.com/DBoyev/go-musthave-diploma-tpl/migrations"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/migrations"
 )
 
 const migrationsTable = "gophermart_schema_migrations"

@@ -12,7 +12,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/model"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
 
 func jsonRequest(body, contentType string) *http.Request {

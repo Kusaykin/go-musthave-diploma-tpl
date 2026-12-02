@@ -5,7 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/DBoyev/go-musthave-diploma-tpl/internal/middleware"
+	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/middleware"
 )
 
 func NewRouter(h *Handler, tokens middleware.TokenParser) http.Handler {
