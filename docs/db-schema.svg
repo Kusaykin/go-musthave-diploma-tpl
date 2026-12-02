@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 800" width="1080" height="800" role="img" aria-labelledby="t d">
+<title id="t">Схема базы данных «Гофермарт»</title>
+<desc id="d">Четыре таблицы: users, balances, orders, withdrawals. users связана с balances один к одному, с orders и withdrawals — один ко многим.</desc>
+<style>
+  svg { --bg:#ffffff; --card:#f7f8fa; --head:#1f3a5f; --headtx:#ffffff; --tx:#1c2430; --muted:#5b6675; --line:#c9d0da; --rel:#2f6fb5; --pk:#b45309; --fk:#2f6fb5; --uq:#0f766e; }
+  @media (prefers-color-scheme: dark) {
+    svg { --bg:#14181f; --card:#1d232d; --head:#2b4a75; --headtx:#f2f5f9; --tx:#e6eaf0; --muted:#9aa5b4; --line:#39424f; --rel:#6aa8e8; --pk:#f0a94a; --fk:#6aa8e8; --uq:#4fd1c0; }
+  }
+  .bg { fill:var(--bg); }
+  .card { fill:var(--card); stroke:var(--line); }
+  .head { fill:var(--head); }
+  .tname { fill:var(--headtx); font:600 15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .col { fill:var(--tx); font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .typ { fill:var(--muted); font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .mark { font:600 11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; text-anchor:end; fill:var(--muted); }
+  .pk { fill:var(--pk); } .fk { fill:var(--fk); } .uq { fill:var(--uq); }
+  .sep { stroke:var(--line); }
+  .note { fill:var(--muted); font:11.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .dot { fill:var(--rel); }
+  .rel { fill:none; stroke:var(--rel); stroke-width:1.6; }
+  .card-lbl { fill:var(--rel); font:600 13px -apple-system,"Segoe UI",Roboto,sans-serif; }
+  .h1 { fill:var(--tx); font:600 18px -apple-system,"Segoe UI",Roboto,sans-serif; }
+  .p { fill:var(--muted); font:12.5px -apple-system,"Segoe UI",Roboto,sans-serif; }
+  .lg { fill:var(--tx); font:12.5px -apple-system,"Segoe UI",Roboto,sans-serif; }
+</style>
+<rect class="bg" width="1080" height="800"/>
+<text class="h1" x="40" y="56">Схема базы данных «Гофермарт»</text>
+<text class="p" x="40" y="80">UUID — только у users.id; остальные таблицы</text>
+<text class="p" x="40" y="98">на bigint identity, деньги в numeric(15,2).</text>
+<path class="rel" d="M360,299.0 H480 V89.0 H600"/>
+<path class="rel" d="M590,82.0 V96.0"/>
+<text class="card-lbl" x="566" y="80.0">1</text>
+<path class="rel" d="M360,299.0 H480 V331.0 H600"/>
+<path class="rel" d="M586,331.0 L600,324.0 M586,331.0 L600,338.0"/>
+<text class="card-lbl" x="566" y="322.0">N</text>
+<path class="rel" d="M360,299.0 H480 V635.0 H600"/>
+<path class="rel" d="M586,635.0 L600,628.0 M586,635.0 L600,642.0"/>
+<text class="card-lbl" x="566" y="626.0">N</text>
+<path class="rel" d="M370,292.0 V306.0"/>
+<text class="card-lbl" x="378" y="290.0">1</text>
+<circle cx="480" cy="299.0" r="3" class="dot"/>
+<g><rect class="card" x="40" y="250" width="320" height="140" rx="8"/>
+<path class="head" d="M40,286 V258 a8,8 0 0 1 8,-8 H352 a8,8 0 0 1 8,8 V286 Z"/>
+<text class="tname" x="54" y="273">users</text>
+<text class="col" x="54" y="303.5">id</text>
+<text class="typ" x="190" y="303.5">uuid</text>
+<text class="mark pk" x="346" y="303.0">PK</text>
+<path class="sep" d="M40,312 H360"/>
+<text class="col" x="54" y="329.5">login</text>
+<text class="typ" x="190" y="329.5">text</text>
+<text class="mark uq" x="346" y="329.0">UQ</text>
+<path class="sep" d="M40,338 H360"/>
+<text class="col" x="54" y="355.5">password_hash</text>
+<text class="typ" x="190" y="355.5">text</text>
+<path class="sep" d="M40,364 H360"/>
+<text class="col" x="54" y="381.5">created_at</text>
+<text class="typ" x="190" y="381.5">timestamptz</text>
+<text class="note" x="42" y="408">id: DEFAULT gen_random_uuid()</text>
+</g>
+<g><rect class="card" x="600" y="40" width="360" height="114" rx="8"/>
+<path class="head" d="M600,76 V48 a8,8 0 0 1 8,-8 H952 a8,8 0 0 1 8,8 V76 Z"/>
+<text class="tname" x="614" y="63">balances</text>
+<text class="col" x="614" y="93.5">user_id</text>
+<text class="typ" x="750" y="93.5">uuid</text>
+<text class="mark pk" x="946" y="93.0">PK · FK</text>
+<path class="sep" d="M600,102 H960"/>
+<text class="col" x="614" y="119.5">current</text>
+<text class="typ" x="750" y="119.5">numeric(15,2)</text>
+<path class="sep" d="M600,128 H960"/>
+<text class="col" x="614" y="145.5">withdrawn</text>
+<text class="typ" x="750" y="145.5">numeric(15,2)</text>
+<text class="note" x="602" y="172">CHECK (current &gt;= 0)</text>
+<text class="note" x="602" y="188">CHECK (withdrawn &gt;= 0)</text>
+</g>
+<g><rect class="card" x="600" y="230" width="360" height="218" rx="8"/>
+<path class="head" d="M600,266 V238 a8,8 0 0 1 8,-8 H952 a8,8 0 0 1 8,8 V266 Z"/>
+<text class="tname" x="614" y="253">orders</text>
+<text class="col" x="614" y="283.5">id</text>
+<text class="typ" x="750" y="283.5">bigint identity</text>
+<text class="mark pk" x="946" y="283.0">PK</text>
+<path class="sep" d="M600,292 H960"/>
+<text class="col" x="614" y="309.5">number</text>
+<text class="typ" x="750" y="309.5">text</text>
+<text class="mark uq" x="946" y="309.0">UQ</text>
+<path class="sep" d="M600,318 H960"/>
+<text class="col" x="614" y="335.5">user_id</text>
+<text class="typ" x="750" y="335.5">uuid</text>
+<text class="mark fk" x="946" y="335.0">FK</text>
+<path class="sep" d="M600,344 H960"/>
+<text class="col" x="614" y="361.5">status</text>
+<text class="typ" x="750" y="361.5">varchar(16)</text>
+<path class="sep" d="M600,370 H960"/>
+<text class="col" x="614" y="387.5">accrual</text>
+<text class="typ" x="750" y="387.5">numeric(15,2)</text>
+<text class="mark " x="946" y="387.0">NULL</text>
+<path class="sep" d="M600,396 H960"/>
+<text class="col" x="614" y="413.5">uploaded_at</text>
+<text class="typ" x="750" y="413.5">timestamptz</text>
+<path class="sep" d="M600,422 H960"/>
+<text class="col" x="614" y="439.5">checked_at</text>
+<text class="typ" x="750" y="439.5">timestamptz</text>
+<text class="mark " x="946" y="439.0">NULL</text>
+<text class="note" x="602" y="466">CHECK (number ~ '^[0-9]+$')</text>
+<text class="note" x="602" y="482">CHECK (status IN ('NEW','PROCESSING','INVALID','PROCESSED'))</text>
+<text class="note" x="602" y="498">CHECK (accrual IS NULL OR status = 'PROCESSED')</text>
+<text class="note" x="602" y="514">INDEX (user_id, uploaded_at DESC)</text>
+<text class="note" x="602" y="530">INDEX (checked_at) WHERE status IN ('NEW','PROCESSING')</text>
+</g>
+<g><rect class="card" x="600" y="560" width="360" height="166" rx="8"/>
+<path class="head" d="M600,596 V568 a8,8 0 0 1 8,-8 H952 a8,8 0 0 1 8,8 V596 Z"/>
+<text class="tname" x="614" y="583">withdrawals</text>
+<text class="col" x="614" y="613.5">id</text>
+<text class="typ" x="750" y="613.5">bigint identity</text>
+<text class="mark pk" x="946" y="613.0">PK</text>
+<path class="sep" d="M600,622 H960"/>
+<text class="col" x="614" y="639.5">user_id</text>
+<text class="typ" x="750" y="639.5">uuid</text>
+<text class="mark fk" x="946" y="639.0">FK</text>
+<path class="sep" d="M600,648 H960"/>
+<text class="col" x="614" y="665.5">order_number</text>
+<text class="typ" x="750" y="665.5">text</text>
+<text class="mark uq" x="946" y="665.0">UQ</text>
+<path class="sep" d="M600,674 H960"/>
+<text class="col" x="614" y="691.5">sum</text>
+<text class="typ" x="750" y="691.5">numeric(15,2)</text>
+<path class="sep" d="M600,700 H960"/>
+<text class="col" x="614" y="717.5">processed_at</text>
+<text class="typ" x="750" y="717.5">timestamptz</text>
+<text class="note" x="602" y="744">CHECK (order_number ~ '^[0-9]+$')</text>
+<text class="note" x="602" y="760">CHECK (sum &gt; 0)</text>
+<text class="note" x="602" y="776">INDEX (user_id, processed_at DESC)</text>
+</g>
+</svg>
