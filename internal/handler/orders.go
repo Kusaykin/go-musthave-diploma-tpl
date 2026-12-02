@@ -50,3 +50,24 @@ func (h *Handler) uploadOrder(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "upload order", err)
 	}
 }
+
+func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserID(r.Context())
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+
+	orders, err := h.orders.List(r.Context(), userID)
+	if err != nil {
+		h.internalError(w, "list orders", err)
+		return
+	}
+
+	if len(orders) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	h.writeJSON(w, http.StatusOK, orders)
+}

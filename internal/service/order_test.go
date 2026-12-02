@@ -17,8 +17,17 @@ type addCall struct {
 }
 
 type fakeOrderStore struct {
-	err   error
-	calls []addCall
+	err       error
+	calls     []addCall
+	list      []model.Order
+	listErr   error
+	listCalls []model.UserID
+}
+
+func (f *fakeOrderStore) OrdersByUser(_ context.Context, userID model.UserID) ([]model.Order, error) {
+	f.listCalls = append(f.listCalls, userID)
+
+	return f.list, f.listErr
 }
 
 func (f *fakeOrderStore) AddOrder(_ context.Context, userID model.UserID, number string) error {
@@ -102,4 +111,33 @@ func TestUploadStoreErrors(t *testing.T) {
 		require.ErrorIs(t, err, errBoom)
 		assert.ErrorContains(t, err, "upload order")
 	})
+}
+
+func TestList(t *testing.T) {
+	want := []model.Order{
+		{Number: "9278923470", UserID: aliceID, Status: model.OrderProcessed},
+		{Number: "12345678903", UserID: aliceID, Status: model.OrderNew},
+	}
+	store := &fakeOrderStore{list: want}
+
+	got, err := NewOrders(store).List(t.Context(), aliceID)
+
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "состав и порядок не меняются")
+	assert.Equal(t, []model.UserID{aliceID}, store.listCalls)
+}
+
+func TestListEmpty(t *testing.T) {
+	got, err := NewOrders(&fakeOrderStore{}).List(t.Context(), aliceID)
+
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+func TestListStoreError(t *testing.T) {
+	got, err := NewOrders(&fakeOrderStore{listErr: errBoom}).List(t.Context(), aliceID)
+
+	require.ErrorIs(t, err, errBoom)
+	assert.ErrorContains(t, err, "list orders")
+	assert.Nil(t, got)
 }

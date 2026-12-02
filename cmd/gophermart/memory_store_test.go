@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
@@ -11,29 +13,48 @@ import (
 type memoryStore struct {
 	mu     sync.Mutex
 	users  map[string]model.User
-	orders map[string]model.UserID
+	orders []model.Order
+}
+
+func (m *memoryStore) OrdersByUser(_ context.Context, userID model.UserID) ([]model.Order, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var orders []model.Order
+
+	for _, o := range slices.Backward(m.orders) {
+		if o.UserID == userID {
+			orders = append(orders, o)
+		}
+	}
+
+	return orders, nil
 }
 
 func (m *memoryStore) AddOrder(_ context.Context, userID model.UserID, number string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	owner, ok := m.orders[number]
-
-	switch {
-	case !ok:
-		if m.orders == nil {
-			m.orders = map[string]model.UserID{}
+	for _, o := range m.orders {
+		if o.Number != number {
+			continue
 		}
 
-		m.orders[number] = userID
+		if o.UserID == userID {
+			return model.ErrOrderOwnedByUser
+		}
 
-		return nil
-	case owner == userID:
-		return model.ErrOrderOwnedByUser
-	default:
 		return model.ErrOrderOwnedByAnother
 	}
+
+	m.orders = append(m.orders, model.Order{
+		Number:     number,
+		UserID:     userID,
+		Status:     model.OrderNew,
+		UploadedAt: time.Now(),
+	})
+
+	return nil
 }
 
 func (m *memoryStore) CreateUser(_ context.Context, login, hash string) (model.UserID, error) {

@@ -51,3 +51,50 @@ func isForeignKeyViolation(err error) bool {
 
 	return errors.As(err, &pgErr) && pgErr.Code == pgerrcode.ForeignKeyViolation
 }
+
+func (s *Storage) OrdersByUser(ctx context.Context, userID model.UserID) ([]model.Order, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT number, status, accrual::text, uploaded_at
+		   FROM orders
+		  WHERE user_id = $1::uuid
+		  ORDER BY uploaded_at DESC, id DESC`,
+		string(userID))
+	if err != nil {
+		return nil, fmt.Errorf("orders by user: query: %w", err)
+	}
+	defer rows.Close()
+
+	var orders []model.Order
+
+	for rows.Next() {
+		var (
+			status  string
+			accrual *string
+		)
+
+		order := model.Order{UserID: userID}
+
+		if err := rows.Scan(&order.Number, &status, &accrual, &order.UploadedAt); err != nil {
+			return nil, fmt.Errorf("orders by user: scan: %w", err)
+		}
+
+		order.Status = model.OrderStatus(status)
+
+		if accrual != nil {
+			sum, err := model.ParseMoney(*accrual)
+			if err != nil {
+				return nil, fmt.Errorf("orders by user: accrual of order %s: %w", order.Number, err)
+			}
+
+			order.Accrual = &sum
+		}
+
+		orders = append(orders, order)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("orders by user: rows: %w", err)
+	}
+
+	return orders, nil
+}

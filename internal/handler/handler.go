@@ -16,6 +16,7 @@ type UserService interface {
 
 type OrderService interface {
 	Upload(ctx context.Context, userID model.UserID, number string) error
+	List(ctx context.Context, userID model.UserID) ([]model.Order, error)
 }
 
 type Services struct {

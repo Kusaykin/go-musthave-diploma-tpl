@@ -23,7 +23,7 @@ func NewRouter(h *Handler, tokens middleware.TokenParser) http.Handler {
 			r.Use(middleware.Auth(tokens))
 
 			r.Post("/orders", h.uploadOrder)
-			r.Get("/orders", h.notImplemented)
+			r.Get("/orders", h.listOrders)
 			r.Get("/balance", h.notImplemented)
 			r.Post("/balance/withdraw", h.notImplemented)
 			r.Get("/withdrawals", h.notImplemented)

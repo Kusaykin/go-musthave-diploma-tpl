@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -353,6 +355,52 @@ func TestUploadOrderEndToEnd(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, upload(alice, "text/plain", ""), "пустое тело")
 	assert.Equal(t, http.StatusBadRequest, upload(alice, "application/json", "12345678903"), "другой тип содержимого")
 	assert.Equal(t, http.StatusUnauthorized, upload("", "text/plain", "12345678903"), "без токена")
+
+	list := func(token string) (int, string) {
+		req, err := http.NewRequest(http.MethodGet, base+"/api/user/orders", nil)
+		require.NoError(t, err)
+
+		if token != "" {
+			req.Header.Set("Authorization", token)
+		}
+
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+
+		defer resp.Body.Close()
+
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		return resp.StatusCode, string(body)
+	}
+
+	assert.Equal(t, http.StatusAccepted, upload(alice, "text/plain", "9278923470"))
+
+	code, body := list(alice)
+	require.Equal(t, http.StatusOK, code)
+
+	var orders []struct {
+		Number     string    `json:"number"`
+		Status     string    `json:"status"`
+		Accrual    *float64  `json:"accrual"`
+		UploadedAt time.Time `json:"uploaded_at"`
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(body), &orders))
+	require.Len(t, orders, 2, "только свои заказы")
+	assert.Equal(t, "9278923470", orders[0].Number, "от новых к старым")
+	assert.Equal(t, "12345678903", orders[1].Number)
+	assert.Equal(t, "NEW", orders[0].Status)
+	assert.Nil(t, orders[0].Accrual)
+	assert.False(t, orders[0].UploadedAt.IsZero())
+
+	code, body = list(bob)
+	assert.Equal(t, http.StatusNoContent, code, "у пользователя без заказов — 204")
+	assert.Empty(t, body)
+
+	code, _ = list("")
+	assert.Equal(t, http.StatusUnauthorized, code)
 }
 
 func TestTokenSurvivesRestartWithSameSigning(t *testing.T) {

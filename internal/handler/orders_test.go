@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,8 +26,17 @@ type uploadCall struct {
 }
 
 type fakeOrders struct {
-	err   error
-	calls []uploadCall
+	err       error
+	calls     []uploadCall
+	list      []model.Order
+	listErr   error
+	listCalls []model.UserID
+}
+
+func (f *fakeOrders) List(_ context.Context, userID model.UserID) ([]model.Order, error) {
+	f.listCalls = append(f.listCalls, userID)
+
+	return f.list, f.listErr
 }
 
 func (f *fakeOrders) Upload(_ context.Context, userID model.UserID, number string) error {
@@ -166,4 +177,139 @@ func TestUploadOrderLogsInternalError(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	require.Equal(t, 1, logs.Len())
 	assert.Equal(t, "upload order", logs.All()[0].Message)
+}
+
+func listRequest() *http.Request {
+	req := httptest.NewRequest(http.MethodGet, "/api/user/orders", nil)
+	req.Header.Set("Authorization", "Bearer "+goodToken)
+
+	return req
+}
+
+func TestListOrders(t *testing.T) {
+	msk := time.FixedZone("MSK", 3*60*60)
+	accrual := model.Money(50000)
+	fractional := model.Money(72998)
+	zero := model.Money(0)
+
+	orders := &fakeOrders{list: []model.Order{
+		{Number: "9278923470", Status: model.OrderProcessed, Accrual: &accrual, UploadedAt: time.Date(2020, 12, 10, 15, 15, 45, 0, msk)},
+		{Number: "12345678903", Status: model.OrderProcessing, UploadedAt: time.Date(2020, 12, 10, 15, 12, 1, 0, msk)},
+		{Number: "346436439", Status: model.OrderInvalid, UploadedAt: time.Date(2020, 12, 9, 16, 9, 53, 0, msk)},
+		{Number: "2377225624", Status: model.OrderProcessed, Accrual: &fractional, UploadedAt: time.Date(2020, 12, 9, 10, 0, 0, 0, msk)},
+		{Number: "0000", Status: model.OrderProcessed, Accrual: &zero, UploadedAt: time.Date(2020, 12, 8, 10, 0, 0, 0, msk)},
+		{Number: "18", Status: model.OrderNew, UploadedAt: time.Date(2020, 12, 7, 10, 0, 0, 0, msk)},
+	}}
+	router := newTestRouterWith(zap.NewNop(), Services{Orders: orders})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, listRequest())
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.Equal(t, []model.UserID{testUser}, orders.listCalls, "заказы запрашиваются для пользователя из токена")
+
+	assert.JSONEq(t, `[
+		{"number": "9278923470", "status": "PROCESSED", "accrual": 500, "uploaded_at": "2020-12-10T15:15:45+03:00"},
+		{"number": "12345678903", "status": "PROCESSING", "uploaded_at": "2020-12-10T15:12:01+03:00"},
+		{"number": "346436439", "status": "INVALID", "uploaded_at": "2020-12-09T16:09:53+03:00"},
+		{"number": "2377225624", "status": "PROCESSED", "accrual": 729.98, "uploaded_at": "2020-12-09T10:00:00+03:00"},
+		{"number": "0000", "status": "PROCESSED", "accrual": 0, "uploaded_at": "2020-12-08T10:00:00+03:00"},
+		{"number": "18", "status": "NEW", "uploaded_at": "2020-12-07T10:00:00+03:00"}
+	]`, rec.Body.String())
+
+	var got []map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got, 6)
+
+	numbers := make([]string, len(got))
+
+	for i, item := range got {
+		numbers[i], _ = item["number"].(string)
+
+		uploaded, _ := item["uploaded_at"].(string)
+		_, err := time.Parse(time.RFC3339, uploaded)
+		assert.NoError(t, err, "дата в RFC3339")
+
+		assert.NotContains(t, item, "user_id")
+	}
+
+	assert.Equal(t, []string{"9278923470", "12345678903", "346436439", "2377225624", "0000", "18"}, numbers,
+		"порядок от сервиса сохраняется")
+	assert.NotContains(t, got[1], "accrual", "у заказа без начисления поля нет")
+	assert.Contains(t, got[4], "accrual", "нулевое начисление выводится")
+}
+
+func TestListOrdersEmpty(t *testing.T) {
+	for name, list := range map[string][]model.Order{"nil": nil, "пустой срез": {}} {
+		t.Run(name, func(t *testing.T) {
+			router := newTestRouterWith(zap.NewNop(), Services{Orders: &fakeOrders{list: list}})
+
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, listRequest())
+
+			assert.Equal(t, http.StatusNoContent, rec.Code)
+			assert.Empty(t, rec.Body.String())
+			assert.Empty(t, rec.Header().Get("Content-Type"))
+		})
+	}
+}
+
+func TestListOrdersInternalError(t *testing.T) {
+	core, logs := observer.New(zap.ErrorLevel)
+	router := newTestRouterWith(zap.New(core), Services{Orders: &fakeOrders{listErr: errors.New("boom")}})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, listRequest())
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Empty(t, rec.Body.String())
+	require.Equal(t, 1, logs.Len())
+	assert.Equal(t, "list orders", logs.All()[0].Message)
+}
+
+func TestListOrdersRequiresToken(t *testing.T) {
+	orders := &fakeOrders{}
+	router := newTestRouterWith(zap.NewNop(), Services{Orders: orders})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/user/orders", nil))
+
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Empty(t, orders.listCalls)
+}
+
+func TestListOrdersWithoutUserInContext(t *testing.T) {
+	orders := &fakeOrders{}
+	h := New(zap.NewNop(), Services{Orders: orders}, testTokenTTL)
+
+	rec := httptest.NewRecorder()
+	h.listOrders(rec, listRequest())
+
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Empty(t, orders.listCalls)
+}
+
+func TestListOrdersGzip(t *testing.T) {
+	orders := &fakeOrders{list: []model.Order{{Number: "12345678903", Status: model.OrderNew, UploadedAt: time.Now()}}}
+	router := newTestRouterWith(zap.NewNop(), Services{Orders: orders})
+
+	req := listRequest()
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "gzip", rec.Header().Get("Content-Encoding"))
+
+	zr, err := gzip.NewReader(rec.Body)
+	require.NoError(t, err)
+
+	var got []map[string]any
+
+	require.NoError(t, json.NewDecoder(zr).Decode(&got))
+	require.Len(t, got, 1)
+	assert.Equal(t, "12345678903", got[0]["number"])
 }
