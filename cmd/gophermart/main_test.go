@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -59,7 +60,7 @@ func startServeWith(t *testing.T, cfg config.Config) *running {
 	router, err := newRouter(cfg, log, r.store)
 	require.NoError(t, err)
 
-	go func() { r.done <- serve(ctx, cfg, log, router) }()
+	go func() { r.done <- serve(ctx, cfg, log, router, nil) }()
 
 	require.Eventually(t, func() bool {
 		started := logs.FilterMessage("gophermart started").All()
@@ -135,7 +136,7 @@ func TestServeFailsWhenAddressIsBusy(t *testing.T) {
 	cfg := testConfig()
 	cfg.RunAddress = ln.Addr().String()
 
-	assert.ErrorContains(t, serve(t.Context(), cfg, zap.NewNop(), http.NotFoundHandler()), "listen")
+	assert.ErrorContains(t, serve(t.Context(), cfg, zap.NewNop(), http.NotFoundHandler(), nil), "listen")
 }
 
 func TestShutdownWaitsForActiveRequest(t *testing.T) {
@@ -226,6 +227,102 @@ func TestStartupFieldsNotConfigured(t *testing.T) {
 	assert.Equal(t, false, fields["accrual_configured"])
 	assert.Equal(t, "", fields["accrual_address"])
 	assert.Equal(t, false, fields["auth_secret_configured"])
+	assert.Equal(t, time.Second, fields["accrual_poll_interval"])
+	assert.EqualValues(t, 4, fields["accrual_workers"])
+}
+
+type fakeRunner struct {
+	started chan struct{}
+	stopped chan struct{}
+	err     error
+}
+
+func newFakeRunner() *fakeRunner {
+	return &fakeRunner{started: make(chan struct{}), stopped: make(chan struct{})}
+}
+
+func (f *fakeRunner) Run(ctx context.Context) error {
+	close(f.started)
+
+	if f.err != nil {
+		return f.err
+	}
+
+	<-ctx.Done()
+	close(f.stopped)
+
+	return nil
+}
+
+func freeConfig() config.Config {
+	cfg := testConfig()
+	cfg.RunAddress = "127.0.0.1:0"
+
+	return cfg
+}
+
+func TestServeStopsBackgroundAfterHTTP(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+	bg := newFakeRunner()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+
+	go func() { done <- serve(ctx, freeConfig(), zap.New(core), http.NotFoundHandler(), bg) }()
+
+	<-bg.started
+
+	select {
+	case <-bg.stopped:
+		t.Fatal("фоновый обработчик остановлен до завершения сервиса")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	cancel()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve не завершился")
+	}
+
+	select {
+	case <-bg.stopped:
+	default:
+		t.Fatal("serve завершился, не остановив фоновый обработчик")
+	}
+
+	assert.Len(t, logs.FilterMessage("gophermart shutting down").All(), 1)
+}
+
+func TestServeStopsWhenBackgroundFails(t *testing.T) {
+	bg := newFakeRunner()
+	bg.err = errors.New("boom")
+
+	done := make(chan error, 1)
+
+	go func() { done <- serve(t.Context(), freeConfig(), zap.NewNop(), http.NotFoundHandler(), bg) }()
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, bg.err)
+		assert.ErrorContains(t, err, "accrual processor")
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve не завершился после ошибки фонового обработчика")
+	}
+}
+
+func TestNewProcessor(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+
+	cfg := testConfig()
+	assert.NotNil(t, newProcessor(cfg, zap.New(core), nil))
+	assert.Zero(t, logs.Len())
+
+	cfg.AccrualAddress = ""
+	assert.Nil(t, newProcessor(cfg, zap.New(core), nil), "без адреса accrual обработчик не создаётся")
+	assert.Len(t, logs.FilterMessageSnippet("accrual polling is disabled").All(), 1)
 }
 
 func TestNewRouterWarnsAboutRandomSigning(t *testing.T) {

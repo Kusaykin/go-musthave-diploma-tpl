@@ -1,11 +1,91 @@
 package config
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
+	"strconv"
+	"strings"
 	"text/tabwriter"
+	"time"
 )
+
+const maxSeconds = math.MaxInt64 / int64(time.Second)
+
+var (
+	errNotSeconds  = errors.New("ожидается целое число секунд без единиц измерения")
+	errNotInt      = errors.New("ожидается целое число")
+	errNotPositive = errors.New("значение должно быть больше нуля")
+	errTooLarge    = errors.New("значение слишком велико")
+)
+
+type secondsValue struct {
+	dst *time.Duration
+}
+
+func (v secondsValue) Set(s string) error {
+	n, err := parsePositive(s, maxSeconds, errNotSeconds)
+	if err != nil {
+		return err
+	}
+
+	*v.dst = time.Duration(n) * time.Second
+
+	return nil
+}
+
+func (v secondsValue) String() string {
+	if v.dst == nil {
+		return ""
+	}
+
+	return strconv.FormatInt(int64(*v.dst/time.Second), 10)
+}
+
+type boundedIntValue struct {
+	dst *int
+	max int
+}
+
+func (v boundedIntValue) Set(s string) error {
+	n, err := parsePositive(s, int64(v.max), errNotInt)
+	if err != nil {
+		return err
+	}
+
+	*v.dst = int(n)
+
+	return nil
+}
+
+func (v boundedIntValue) String() string {
+	if v.dst == nil {
+		return ""
+	}
+
+	return strconv.Itoa(*v.dst)
+}
+
+func parsePositive(s string, limit int64, errFormat error) (int64, error) {
+	n, err := strconv.ParseInt(s, 10, 64)
+
+	switch {
+	case errors.Is(err, strconv.ErrRange) && strings.HasPrefix(s, "-"):
+		return 0, errNotPositive
+	case errors.Is(err, strconv.ErrRange):
+		return 0, errTooLarge
+	case err != nil:
+		return 0, errFormat
+	case n <= 0:
+		return 0, errNotPositive
+	case n > limit:
+		return 0, errTooLarge
+	}
+
+	return n, nil
+}
 
 type LookupEnv func(key string) (string, bool)
 
@@ -29,6 +109,16 @@ func newFlagSet(name string, errOut io.Writer) *flagSet {
 
 func (fs *flagSet) stringVar(dst *string, name, env, usage string) {
 	fs.StringVar(dst, name, *dst, usage)
+	fs.bindEnv(env, name)
+}
+
+func (fs *flagSet) secondsVar(dst *time.Duration, name, env, usage string) {
+	fs.Var(secondsValue{dst: dst}, name, usage)
+	fs.bindEnv(env, name)
+}
+
+func (fs *flagSet) boundedIntVar(dst *int, limit int, name, env, usage string) {
+	fs.Var(boundedIntValue{dst: dst, max: limit}, name, usage)
 	fs.bindEnv(env, name)
 }
 

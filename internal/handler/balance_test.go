@@ -41,7 +41,7 @@ func TestGetBalance(t *testing.T) {
 		want    string
 	}{
 		{"новый пользователь", model.Balance{}, `{"current":0,"withdrawn":0}`},
-		{"пример из ТЗ", model.Balance{Current: 50050, Withdrawn: 4200}, `{"current":500.5,"withdrawn":42}`},
+		{"пример из спецификации", model.Balance{Current: 50050, Withdrawn: 4200}, `{"current":500.5,"withdrawn":42}`},
 		{"копейки", model.Balance{Current: 72998, Withdrawn: 1}, `{"current":729.98,"withdrawn":0.01}`},
 		{"целые значения без дробной части", model.Balance{Current: 100000, Withdrawn: 75100}, `{"current":1000,"withdrawn":751}`},
 		{"всё списано", model.Balance{Current: 0, Withdrawn: 50050}, `{"current":0,"withdrawn":500.5}`},

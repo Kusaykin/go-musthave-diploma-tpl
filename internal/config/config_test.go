@@ -6,6 +6,7 @@ import (
 	"flag"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,7 +22,11 @@ func envMap(m map[string]string) LookupEnv {
 }
 
 func TestDefault(t *testing.T) {
-	assert.Equal(t, Config{RunAddress: "localhost:8080"}, Default())
+	assert.Equal(t, Config{
+		RunAddress:          "localhost:8080",
+		AccrualPollInterval: time.Second,
+		AccrualWorkers:      4,
+	}, Default())
 }
 
 func TestLoadDefaults(t *testing.T) {
@@ -42,15 +47,20 @@ func TestLoadSources(t *testing.T) {
 		DatabaseURI:    testDSN,
 		AccrualAddress: "http://accrual:8081",
 		AuthSecret:     sample,
+
+		AccrualPollInterval: 5 * time.Second,
+		AccrualWorkers:      8,
 	}
 
-	fullArgs := []string{"-a=example:9090", "-d", testDSN, "-r=http://accrual:8081", "-s", sample}
+	fullArgs := []string{"-a=example:9090", "-d", testDSN, "-r=http://accrual:8081", "-s", sample, "-p=5", "-w=8"}
 
 	fullEnv := map[string]string{
 		"RUN_ADDRESS":            "example:9090",
 		"DATABASE_URI":           testDSN,
 		"ACCRUAL_SYSTEM_ADDRESS": "http://accrual:8081",
 		envAuthSecret:            sample,
+		"ACCRUAL_POLL_INTERVAL":  "5",
+		"ACCRUAL_WORKERS":        "8",
 	}
 
 	emptyEnv := map[string]string{
@@ -58,6 +68,8 @@ func TestLoadSources(t *testing.T) {
 		"DATABASE_URI":           "",
 		"ACCRUAL_SYSTEM_ADDRESS": "",
 		envAuthSecret:            "",
+		"ACCRUAL_POLL_INTERVAL":  "",
+		"ACCRUAL_WORKERS":        "",
 	}
 
 	tests := []struct {
@@ -70,7 +82,7 @@ func TestLoadSources(t *testing.T) {
 		{name: "только окружение", env: fullEnv, want: full},
 		{
 			name: "окружение приоритетнее флага",
-			args: []string{"-a=flag:1", "-d=dbname=flag", "-r=http://flag:1", "-s=flag"},
+			args: []string{"-a=flag:1", "-d=dbname=flag", "-r=http://flag:1", "-s=flag", "-p=30", "-w=2"},
 			env:  fullEnv,
 			want: full,
 		},
@@ -80,8 +92,10 @@ func TestLoadSources(t *testing.T) {
 			args: []string{"-a=example:9090"},
 			env:  map[string]string{"DATABASE_URI": testDSN},
 			want: Config{
-				RunAddress:  "example:9090",
-				DatabaseURI: testDSN,
+				RunAddress:          "example:9090",
+				DatabaseURI:         testDSN,
+				AccrualPollInterval: time.Second,
+				AccrualWorkers:      4,
 			},
 		},
 	}
@@ -124,10 +138,11 @@ func TestLoadAccrualAddress(t *testing.T) {
 
 func TestLoadErrors(t *testing.T) {
 	tests := []struct {
-		name    string
-		args    []string
-		env     map[string]string
-		wantErr error
+		name     string
+		args     []string
+		env      map[string]string
+		wantErr  error
+		wantText string
 	}{
 		{name: "нет строки подключения", wantErr: ErrNoDatabaseURI},
 		{name: "неизвестный флаг", args: []string{"-d", testDSN, "-x=1"}},
@@ -137,6 +152,35 @@ func TestLoadErrors(t *testing.T) {
 		{name: "accrual: учётные данные в адресе", args: []string{"-d", testDSN, "-r=http://name@host"}, wantErr: errBadAccrualAddress},
 		{name: "accrual: параметры запроса", args: []string{"-d", testDSN, "-r=http://host?x=1"}, wantErr: errBadAccrualAddress},
 		{name: "accrual: не разбирается", args: []string{"-d", testDSN, "-r=http://ho st"}, wantErr: errBadAccrualAddress},
+		{name: "интервал с единицами", args: []string{"-d", testDSN, "-p=1s"}, wantText: errNotSeconds.Error()},
+		{name: "нулевой интервал", args: []string{"-d", testDSN, "-p=0"}, wantText: errNotPositive.Error()},
+		{name: "ноль воркеров", args: []string{"-d", testDSN, "-w=0"}, wantText: errNotPositive.Error()},
+		{name: "слишком много воркеров", args: []string{"-d", testDSN, "-w=65"}, wantText: errTooLarge.Error()},
+		{name: "воркеры не число", args: []string{"-d", testDSN, "-w=many"}, wantText: errNotInt.Error()},
+		{
+			name:    "интервал из окружения с единицами",
+			args:    []string{"-d", testDSN},
+			env:     map[string]string{"ACCRUAL_POLL_INTERVAL": "10s"},
+			wantErr: errNotSeconds,
+		},
+		{
+			name:    "отрицательный интервал из окружения",
+			args:    []string{"-d", testDSN},
+			env:     map[string]string{"ACCRUAL_POLL_INTERVAL": "-1"},
+			wantErr: errNotPositive,
+		},
+		{
+			name:    "ноль воркеров из окружения",
+			args:    []string{"-d", testDSN},
+			env:     map[string]string{"ACCRUAL_WORKERS": "0"},
+			wantErr: errNotPositive,
+		},
+		{
+			name:    "слишком много воркеров из окружения",
+			args:    []string{"-d", testDSN},
+			env:     map[string]string{"ACCRUAL_WORKERS": "65"},
+			wantErr: errTooLarge,
+		},
 		{
 			name:    "accrual из окружения некорректен",
 			args:    []string{"-d", testDSN},
@@ -159,6 +203,10 @@ func TestLoadErrors(t *testing.T) {
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
 			}
+
+			if tt.wantText != "" {
+				assert.ErrorContains(t, err, tt.wantText)
+			}
 		})
 	}
 }
@@ -171,7 +219,8 @@ func TestLoadHelp(t *testing.T) {
 	require.ErrorIs(t, err, flag.ErrHelp)
 	assert.Equal(t, 0, ExitCode(err))
 
-	for _, want := range []string{"-a", "-d", "-r", "-s", "RUN_ADDRESS", "DATABASE_URI", "ACCRUAL_SYSTEM_ADDRESS", envAuthSecret} {
+	for _, want := range []string{"-a", "-d", "-r", "-s", "RUN_ADDRESS", "DATABASE_URI", "ACCRUAL_SYSTEM_ADDRESS", envAuthSecret,
+		"-p", "-w", "ACCRUAL_POLL_INTERVAL", "ACCRUAL_WORKERS"} {
 		assert.Contains(t, out.String(), want)
 	}
 }
@@ -189,6 +238,8 @@ func TestLoadErrorsDoNotLeakValues(t *testing.T) {
 		{"ключ подписи из флага", []string{"-d", testDSN, "-s", marker, "-r=ftp://host"}, nil},
 		{"ключ подписи из окружения", []string{"-d", testDSN, "-r=ftp://host"}, map[string]string{envAuthSecret: marker}},
 		{"некорректный адрес accrual", []string{"-d", testDSN, "-r", "ftp://" + marker}, nil},
+		{"некорректный интервал из окружения", []string{"-d", testDSN}, map[string]string{"ACCRUAL_POLL_INTERVAL": marker}},
+		{"некорректное число воркеров из окружения", []string{"-d", testDSN}, map[string]string{"ACCRUAL_WORKERS": marker}},
 		{"некорректная переменная", []string{"-d", testDSN}, map[string]string{"ACCRUAL_SYSTEM_ADDRESS": "ftp://" + marker}},
 	}
 

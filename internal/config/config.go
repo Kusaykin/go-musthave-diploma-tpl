@@ -6,15 +6,22 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const (
-	DefaultRunAddress = "localhost:8080"
+	DefaultRunAddress          = "localhost:8080"
+	DefaultAccrualPollInterval = time.Second
+	DefaultAccrualWorkers      = 4
+	MaxAccrualWorkers          = 64
 
 	envRunAddress     = "RUN_ADDRESS"
 	envDatabaseURI    = "DATABASE_URI"
 	envAccrualAddress = "ACCRUAL_SYSTEM_ADDRESS"
 	envAuthSecret     = "AUTH_SECRET"
+
+	envAccrualPollInterval = "ACCRUAL_POLL_INTERVAL"
+	envAccrualWorkers      = "ACCRUAL_WORKERS"
 )
 
 var (
@@ -28,11 +35,16 @@ type Config struct {
 	DatabaseURI    string
 	AccrualAddress string
 	AuthSecret     string
+
+	AccrualPollInterval time.Duration
+	AccrualWorkers      int
 }
 
 func Default() Config {
 	return Config{
-		RunAddress: DefaultRunAddress,
+		RunAddress:          DefaultRunAddress,
+		AccrualPollInterval: DefaultAccrualPollInterval,
+		AccrualWorkers:      DefaultAccrualWorkers,
 	}
 }
 
@@ -44,6 +56,10 @@ func Load(args []string, lookup LookupEnv, errOut io.Writer) (Config, error) {
 	fs.stringVar(&cfg.DatabaseURI, "d", envDatabaseURI, "`строка` подключения к PostgreSQL (обязательна)")
 	fs.stringVar(&cfg.AccrualAddress, "r", envAccrualAddress, "`адрес` системы расчёта начислений")
 	fs.stringVar(&cfg.AuthSecret, "s", envAuthSecret, "`ключ` подписи токенов (пусто — случайный при каждом запуске)")
+	fs.secondsVar(&cfg.AccrualPollInterval, "p", envAccrualPollInterval,
+		"период опроса системы расчёта начислений, `секунды`")
+	fs.boundedIntVar(&cfg.AccrualWorkers, MaxAccrualWorkers, "w", envAccrualWorkers,
+		"`число` воркеров опроса системы расчёта начислений, от 1 до 64")
 
 	if err := fs.parse(args, lookup); err != nil {
 		return Config{}, err
