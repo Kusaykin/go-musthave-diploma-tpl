@@ -16,6 +16,19 @@ type memoryStore struct {
 	orders []model.Order
 }
 
+func (m *memoryStore) Balance(_ context.Context, userID model.UserID) (model.Balance, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, u := range m.users {
+		if u.ID == userID {
+			return model.Balance{}, nil
+		}
+	}
+
+	return model.Balance{}, model.ErrUserNotFound
+}
+
 func (m *memoryStore) OrdersByUser(_ context.Context, userID model.UserID) ([]model.Order, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

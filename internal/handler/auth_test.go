@@ -60,7 +60,7 @@ func (fakeParser) Parse(token string) (model.UserID, error) {
 }
 
 func newTestRouter(log *zap.Logger, users UserService) http.Handler {
-	return newTestRouterWith(log, Services{Users: users, Orders: &fakeOrders{}})
+	return newTestRouterWith(log, Services{Users: users, Orders: &fakeOrders{}, Balances: &fakeBalance{}})
 }
 
 func newTestRouterWith(log *zap.Logger, svc Services) http.Handler {
@@ -173,7 +173,7 @@ func TestIssuedTokenOpensProtectedRoutes(t *testing.T) {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 
-		assert.Equal(t, http.StatusNotImplemented, rec.Code)
+		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 
 	t.Run("cookie", func(t *testing.T) {
@@ -183,7 +183,7 @@ func TestIssuedTokenOpensProtectedRoutes(t *testing.T) {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 
-		assert.Equal(t, http.StatusNotImplemented, rec.Code)
+		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 }
 

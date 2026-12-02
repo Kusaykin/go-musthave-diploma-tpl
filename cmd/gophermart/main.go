@@ -71,6 +71,7 @@ func run(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 type storage interface {
 	service.UserStore
 	service.OrderStore
+	service.BalanceStore
 }
 
 func newRouter(cfg config.Config, log *zap.Logger, store storage) (http.Handler, error) {
@@ -89,8 +90,9 @@ func newRouter(cfg config.Config, log *zap.Logger, store storage) (http.Handler,
 	}
 
 	services := handler.Services{
-		Users:  users,
-		Orders: service.NewOrders(store),
+		Users:    users,
+		Orders:   service.NewOrders(store),
+		Balances: service.NewBalances(store),
 	}
 
 	return handler.NewRouter(handler.New(log, services, auth.DefaultTokenTTL), tokens), nil

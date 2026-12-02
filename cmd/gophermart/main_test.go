@@ -285,11 +285,21 @@ func TestRegisterLoginAndProtectedRoute(t *testing.T) {
 		return req
 	}
 
-	assert.Equal(t, http.StatusNotImplemented, status(t, withCookies, balance()), "токен из cookie")
+	assert.Equal(t, http.StatusOK, status(t, withCookies, balance()), "токен из cookie")
 
 	withHeader := balance()
 	withHeader.Header.Set("Authorization", header)
-	assert.Equal(t, http.StatusNotImplemented, status(t, http.DefaultClient, withHeader), "токен из заголовка")
+	withHeader.Header.Set("Accept-Encoding", "identity")
+
+	resp, err = http.DefaultClient.Do(withHeader)
+	require.NoError(t, err)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "токен из заголовка")
+	assert.JSONEq(t, `{"current": 0, "withdrawn": 0}`, string(body), "у нового пользователя нулевой баланс")
 
 	assert.Equal(t, http.StatusUnauthorized, status(t, http.DefaultClient, balance()), "без токена")
 
@@ -415,14 +425,14 @@ func TestTokenSurvivesRestartWithSameSigning(t *testing.T) {
 	require.NoError(t, first.stop(t))
 
 	check := func(r *running) int {
-		req, err := http.NewRequest(http.MethodGet, "http://"+r.addr+"/api/user/balance", nil)
+		req, err := http.NewRequest(http.MethodGet, "http://"+r.addr+"/api/user/orders", nil)
 		require.NoError(t, err)
 		req.Header.Set("Authorization", header)
 
 		return status(t, http.DefaultClient, req)
 	}
 
-	assert.Equal(t, http.StatusNotImplemented, check(startServe(t)), "тот же ключ — токен принят")
+	assert.Equal(t, http.StatusNoContent, check(startServe(t)), "тот же ключ — токен принят")
 
 	random := testConfig()
 	random.AuthSecret = ""
