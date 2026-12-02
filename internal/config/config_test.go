@@ -129,6 +129,7 @@ func TestLoadErrors(t *testing.T) {
 		{name: "лишний позиционный аргумент", args: []string{"-d", testDSN, "мусор"}},
 		{name: "accrual: неподдерживаемая схема", args: []string{"-d", testDSN, "-r=ftp://host"}, wantErr: errBadAccrualAddress},
 		{name: "accrual: нет хоста", args: []string{"-d", testDSN, "-r=http://"}, wantErr: errBadAccrualAddress},
+		{name: "accrual: учётные данные в адресе", args: []string{"-d", testDSN, "-r=http://name@host"}, wantErr: errBadAccrualAddress},
 		{name: "accrual: параметры запроса", args: []string{"-d", testDSN, "-r=http://host?x=1"}, wantErr: errBadAccrualAddress},
 		{name: "accrual: не разбирается", args: []string{"-d", testDSN, "-r=http://ho st"}, wantErr: errBadAccrualAddress},
 		{

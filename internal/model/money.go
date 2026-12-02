@@ -3,7 +3,6 @@ package model
 import (
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
 	"strconv"
 )
@@ -11,7 +10,11 @@ import (
 // Money — сумма в копейках.
 type Money int64
 
-const kopecksPerRuble = 100
+const (
+	kopecksPerRuble = 100
+
+	MaxMoney Money = 9_999_999_999_999_99
+)
 
 var (
 	ErrMoneyFormat   = errors.New("money: expected a decimal number")
@@ -29,11 +32,14 @@ func ParseMoney(s string) (Money, error) {
 	}
 
 	whole, err := strconv.ParseInt(m[2], 10, 64)
-	if err != nil || whole > math.MaxInt64/kopecksPerRuble-1 {
+	if err != nil || whole > int64(MaxMoney)/kopecksPerRuble {
 		return 0, ErrMoneyTooLarge
 	}
 
 	kopecks := whole*kopecksPerRuble + roundFraction(m[3])
+	if kopecks > int64(MaxMoney) {
+		return 0, ErrMoneyTooLarge
+	}
 
 	if m[1] == "-" && kopecks != 0 {
 		return 0, ErrMoneyNegative

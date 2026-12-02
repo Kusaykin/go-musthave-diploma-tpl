@@ -75,7 +75,7 @@ func normalizeAccrualAddress(addr string) (string, error) {
 		return "", errBadAccrualAddress
 	}
 
-	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", errBadAccrualAddress
 	}
 

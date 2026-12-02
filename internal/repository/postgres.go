@@ -18,7 +18,7 @@ import (
 
 const migrationsTable = "gophermart_schema_migrations"
 
-var errInvalidDSN = errors.New("parse postgres connection string: invalid format")
+var errInvalidDSN = errors.New("parse postgres connection string: invalid format, expected a URL or key=value pairs")
 
 type Storage struct {
 	pool *pgxpool.Pool
