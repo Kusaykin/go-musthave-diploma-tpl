@@ -68,7 +68,13 @@ func run(ctx context.Context, cfg config.Config, log *zap.Logger) error {
 	return serve(ctx, cfg, log, router)
 }
 
-func newRouter(cfg config.Config, log *zap.Logger, store service.UserStore) (http.Handler, error) {
+type storage interface {
+	service.UserStore
+	service.OrderStore
+	service.BalanceStore
+}
+
+func newRouter(cfg config.Config, log *zap.Logger, store storage) (http.Handler, error) {
 	if cfg.AuthSecret == "" {
 		log.Warn("AUTH_SECRET is not set: using a random signing key, tokens will not survive a restart")
 	}
@@ -83,7 +89,13 @@ func newRouter(cfg config.Config, log *zap.Logger, store service.UserStore) (htt
 		return nil, err
 	}
 
-	return handler.NewRouter(handler.New(log, users, auth.DefaultTokenTTL), tokens), nil
+	services := handler.Services{
+		Users:    users,
+		Orders:   service.NewOrders(store),
+		Balances: service.NewBalances(store),
+	}
+
+	return handler.NewRouter(handler.New(log, services, auth.DefaultTokenTTL), tokens), nil
 }
 
 func openStorage(ctx context.Context, dsn string) (*repository.Storage, error) {

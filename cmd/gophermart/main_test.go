@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,43 +18,7 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/config"
-	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
 )
-
-type memoryStore struct {
-	mu    sync.Mutex
-	users map[string]model.User
-}
-
-func (m *memoryStore) CreateUser(_ context.Context, login, hash string) (model.UserID, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if _, ok := m.users[login]; ok {
-		return "", model.ErrLoginTaken
-	}
-
-	if m.users == nil {
-		m.users = map[string]model.User{}
-	}
-
-	id := model.UserID(fmt.Sprintf("00000000-0000-4000-8000-%012d", len(m.users)+1))
-	m.users[login] = model.User{ID: id, Login: login, PasswordHash: hash}
-
-	return id, nil
-}
-
-func (m *memoryStore) UserByLogin(_ context.Context, login string) (model.User, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	user, ok := m.users[login]
-	if !ok {
-		return model.User{}, model.ErrUserNotFound
-	}
-
-	return user, nil
-}
 
 const unreachableDSN = "host=127.0.0.1 port=1 dbname=gophermart sslmode=disable connect_timeout=1"
 
@@ -320,11 +285,21 @@ func TestRegisterLoginAndProtectedRoute(t *testing.T) {
 		return req
 	}
 
-	assert.Equal(t, http.StatusNotImplemented, status(t, withCookies, balance()), "токен из cookie")
+	assert.Equal(t, http.StatusOK, status(t, withCookies, balance()), "токен из cookie")
 
 	withHeader := balance()
 	withHeader.Header.Set("Authorization", header)
-	assert.Equal(t, http.StatusNotImplemented, status(t, http.DefaultClient, withHeader), "токен из заголовка")
+	withHeader.Header.Set("Accept-Encoding", "identity")
+
+	resp, err = http.DefaultClient.Do(withHeader)
+	require.NoError(t, err)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "токен из заголовка")
+	assert.JSONEq(t, `{"current": 0, "withdrawn": 0}`, string(body), "у нового пользователя нулевой баланс")
 
 	assert.Equal(t, http.StatusUnauthorized, status(t, http.DefaultClient, balance()), "без токена")
 
@@ -352,6 +327,92 @@ func TestRegisterLoginAndProtectedRoute(t *testing.T) {
 	}
 }
 
+func TestUploadOrderEndToEnd(t *testing.T) {
+	r := startServe(t)
+	base := "http://" + r.addr
+
+	register := func(login string) string {
+		resp, err := http.Post(base+"/api/user/register", "application/json", credBody(login, "qwerty"))
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		return resp.Header.Get("Authorization")
+	}
+
+	upload := func(token, contentType, body string) int {
+		req, err := http.NewRequest(http.MethodPost, base+"/api/user/orders", strings.NewReader(body))
+		require.NoError(t, err)
+
+		if token != "" {
+			req.Header.Set("Authorization", token)
+		}
+
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+
+		return status(t, http.DefaultClient, req)
+	}
+
+	alice := register("alice")
+	bob := register("bob")
+
+	assert.Equal(t, http.StatusAccepted, upload(alice, "text/plain", "12345678903"), "новый номер")
+	assert.Equal(t, http.StatusOK, upload(alice, "text/plain", "12345678903\n"), "повтор тем же пользователем")
+	assert.Equal(t, http.StatusConflict, upload(bob, "text/plain", "12345678903"), "номер другого пользователя")
+	assert.Equal(t, http.StatusUnprocessableEntity, upload(alice, "text/plain", "12345678904"), "не проходит Луна")
+	assert.Equal(t, http.StatusBadRequest, upload(alice, "text/plain", ""), "пустое тело")
+	assert.Equal(t, http.StatusBadRequest, upload(alice, "application/json", "12345678903"), "другой тип содержимого")
+	assert.Equal(t, http.StatusUnauthorized, upload("", "text/plain", "12345678903"), "без токена")
+
+	list := func(token string) (int, string) {
+		req, err := http.NewRequest(http.MethodGet, base+"/api/user/orders", nil)
+		require.NoError(t, err)
+
+		if token != "" {
+			req.Header.Set("Authorization", token)
+		}
+
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+
+		defer resp.Body.Close()
+
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		return resp.StatusCode, string(body)
+	}
+
+	assert.Equal(t, http.StatusAccepted, upload(alice, "text/plain", "9278923470"))
+
+	code, body := list(alice)
+	require.Equal(t, http.StatusOK, code)
+
+	var orders []struct {
+		Number     string    `json:"number"`
+		Status     string    `json:"status"`
+		Accrual    *float64  `json:"accrual"`
+		UploadedAt time.Time `json:"uploaded_at"`
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(body), &orders))
+	require.Len(t, orders, 2, "только свои заказы")
+	assert.Equal(t, "9278923470", orders[0].Number, "от новых к старым")
+	assert.Equal(t, "12345678903", orders[1].Number)
+	assert.Equal(t, "NEW", orders[0].Status)
+	assert.Nil(t, orders[0].Accrual)
+	assert.False(t, orders[0].UploadedAt.IsZero())
+
+	code, body = list(bob)
+	assert.Equal(t, http.StatusNoContent, code, "у пользователя без заказов — 204")
+	assert.Empty(t, body)
+
+	code, _ = list("")
+	assert.Equal(t, http.StatusUnauthorized, code)
+}
+
 func TestTokenSurvivesRestartWithSameSigning(t *testing.T) {
 	first := startServe(t)
 
@@ -364,14 +425,14 @@ func TestTokenSurvivesRestartWithSameSigning(t *testing.T) {
 	require.NoError(t, first.stop(t))
 
 	check := func(r *running) int {
-		req, err := http.NewRequest(http.MethodGet, "http://"+r.addr+"/api/user/balance", nil)
+		req, err := http.NewRequest(http.MethodGet, "http://"+r.addr+"/api/user/orders", nil)
 		require.NoError(t, err)
 		req.Header.Set("Authorization", header)
 
 		return status(t, http.DefaultClient, req)
 	}
 
-	assert.Equal(t, http.StatusNotImplemented, check(startServe(t)), "тот же ключ — токен принят")
+	assert.Equal(t, http.StatusNoContent, check(startServe(t)), "тот же ключ — токен принят")
 
 	random := testConfig()
 	random.AuthSecret = ""

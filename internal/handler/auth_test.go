@@ -60,7 +60,11 @@ func (fakeParser) Parse(token string) (model.UserID, error) {
 }
 
 func newTestRouter(log *zap.Logger, users UserService) http.Handler {
-	return NewRouter(New(log, users, testTokenTTL), fakeParser{})
+	return newTestRouterWith(log, Services{Users: users, Orders: &fakeOrders{}, Balances: &fakeBalance{}})
+}
+
+func newTestRouterWith(log *zap.Logger, svc Services) http.Handler {
+	return NewRouter(New(log, svc, testTokenTTL), fakeParser{})
 }
 
 func credBody(login, value string) string {
@@ -169,7 +173,7 @@ func TestIssuedTokenOpensProtectedRoutes(t *testing.T) {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 
-		assert.Equal(t, http.StatusNotImplemented, rec.Code)
+		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 
 	t.Run("cookie", func(t *testing.T) {
@@ -179,7 +183,7 @@ func TestIssuedTokenOpensProtectedRoutes(t *testing.T) {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 
-		assert.Equal(t, http.StatusNotImplemented, rec.Code)
+		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 }
 

@@ -89,7 +89,7 @@ func TestHasContentType(t *testing.T) {
 }
 
 func TestWriteJSON(t *testing.T) {
-	h := New(zap.NewNop(), nil, 0)
+	h := New(zap.NewNop(), Services{}, 0)
 	rec := httptest.NewRecorder()
 
 	h.writeJSON(rec, http.StatusOK, model.Balance{Current: 50050, Withdrawn: 4200})
@@ -101,7 +101,7 @@ func TestWriteJSON(t *testing.T) {
 
 func TestWriteJSONEncodeError(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
-	h := New(zap.New(core), nil, 0)
+	h := New(zap.New(core), Services{}, 0)
 	rec := httptest.NewRecorder()
 
 	h.writeJSON(rec, http.StatusOK, make(chan int))
@@ -113,7 +113,7 @@ func TestWriteJSONEncodeError(t *testing.T) {
 
 func TestInternalError(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
-	h := New(zap.New(core), nil, 0)
+	h := New(zap.New(core), Services{}, 0)
 	rec := httptest.NewRecorder()
 
 	h.internalError(rec, "load balance", errors.New("db is down"))
