@@ -29,7 +29,7 @@
 | `postgres.go` | `Storage`, `New`, `Close`, применение миграций |
 | `users.go` | `CreateUser`, `UserByLogin` |
 | `orders.go` | `AddOrder`, `OrdersByUser` |
-| `balance.go` | `Balance` |
+| `balance.go` | `Balance`, `Withdraw`, `WithdrawalsByUser` |
 | `accrual.go` | `PendingOrders`, `TouchOrder`, `UpdateOrderStatus`, `ApplyAccrual` |
 
 ## Пользователи
@@ -82,10 +82,41 @@ RETURNING id;
 
 | Поле | Кто меняет |
 |------|------------|
-| `current` | растёт при начислении по заказу (`ApplyAccrual`), уменьшается при списании |
-| `withdrawn` | растёт при списании |
+| `current` | растёт при начислении по заказу (`ApplyAccrual`), уменьшается при списании (`Withdraw`) |
+| `withdrawn` | растёт при списании (`Withdraw`) |
 
 Чтение баланса ничего не пересчитывает.
+
+## Списание
+
+`Withdraw(ctx, userID, order, sum)` списывает баллы одной транзакцией:
+
+```sql
+BEGIN;
+INSERT INTO withdrawals (user_id, order_number, sum) VALUES ($1, $3, $2);
+-- нарушение UNIQUE (order_number) → ROLLBACK, model.ErrWithdrawalExists
+-- нарушение внешнего ключа        → ROLLBACK, model.ErrUserNotFound
+UPDATE balances
+   SET current = current - $2, withdrawn = withdrawn + $2
+ WHERE user_id = $1 AND current >= $2;
+-- затронуто 0 строк → ROLLBACK, model.ErrInsufficientFunds
+COMMIT;
+```
+
+- **Проверка «хватает ли средств» и изменение баланса — один `UPDATE`.** Вариант «прочитать баланс,
+  сравнить в коде, потом обновить» допускает двойное списание: два одновременных запроса оба увидят
+  достаточный остаток. Здесь условие `current >= $2` проверяет сама база под блокировкой строки,
+  поэтому баланс не может уйти в минус. Ограничение `CHECK (current >= 0)` остаётся последней страховкой.
+- **Сначала вставка, потом баланс.** Так повтор номера обнаруживается раньше нехватки средств:
+  клиент, повторивший уже выполненное списание, узнаёт, что оно было, а не что «не хватает средств».
+- **При нехватке средств вставка откатывается** вместе с транзакцией: записи о списании не остаётся.
+- **Пользователя нет в базе** — вставка нарушает внешний ключ, результат `model.ErrUserNotFound`.
+- **Номер проверяется только среди списаний.** Таблица заказов на начисление не просматривается.
+
+`WithdrawalsByUser(ctx, userID)` возвращает списания пользователя:
+`ORDER BY processed_at DESC, id DESC` — от новых к старым, второй ключ делает порядок однозначным
+при совпавшем времени. Сумма читается из `numeric` строкой в `model.Money`. Нет списаний или нет
+такого пользователя — пустой результат без ошибки.
 
 ## Начисления
 

@@ -12,4 +12,5 @@ var (
 	ErrInvalidOrderNumber  = errors.New("invalid order number")
 	ErrInsufficientFunds   = errors.New("insufficient funds")
 	ErrWithdrawalExists    = errors.New("withdrawal for this order already exists")
+	ErrWithdrawalFormat    = errors.New("withdrawal order is empty or sum is not positive")
 )
