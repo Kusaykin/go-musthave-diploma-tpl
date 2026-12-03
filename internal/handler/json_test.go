@@ -123,3 +123,23 @@ func TestInternalError(t *testing.T) {
 	require.Equal(t, 1, logs.Len())
 	assert.Equal(t, "load balance", logs.All()[0].Message)
 }
+
+type brokenWriter struct {
+	http.ResponseWriter
+}
+
+func (brokenWriter) Write([]byte) (int, error) {
+	return 0, errors.New("connection reset")
+}
+
+func TestWriteJSONWriteError(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	h := New(zap.New(core), Services{}, 0)
+	rec := httptest.NewRecorder()
+
+	h.writeJSON(brokenWriter{rec}, http.StatusOK, model.Balance{})
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, 1, logs.Len())
+	assert.Equal(t, zap.WarnLevel, logs.All()[0].Level, "обрыв соединения — предупреждение, а не ошибка сервиса")
+}

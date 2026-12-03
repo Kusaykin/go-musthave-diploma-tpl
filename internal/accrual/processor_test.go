@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -595,17 +596,46 @@ func TestProcessorRunStopsOnCancel(t *testing.T) {
 }
 
 func TestProcessorRunStopsDuringPause(t *testing.T) {
-	store := newFakeStore("12345678903")
-	client := newFakeClient(func(string, int) (Result, error) {
-		return Result{}, &TooManyRequestsError{RetryAfter: time.Hour}
+	synctest.Test(t, func(t *testing.T) {
+		store := newFakeStore("12345678903")
+		client := newFakeClient(func(string, int) (Result, error) {
+			return Result{}, &TooManyRequestsError{RetryAfter: time.Hour}
+		})
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+
+		go func() { done <- NewProcessor(client, store, tick, 1, zap.NewNop()).Run(ctx) }()
+
+		time.Sleep(30 * time.Minute)
+		synctest.Wait()
+
+		assert.Equal(t, 1, client.attemptsFor("12345678903"), "во время паузы запросов нет")
+
+		cancel()
+		require.NoError(t, <-done)
 	})
+}
 
-	stop := runProcessor(t, NewProcessor(client, store, tick, 1, zap.NewNop()))
+func TestProcessorWorkerStopsAtGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newFakeStore("12345678903", "9278923470")
+		client := newFakeClient(func(string, int) (Result, error) {
+			return Result{}, &TooManyRequestsError{RetryAfter: time.Hour}
+		})
 
-	eventually(t, func() bool { return client.attemptsFor("12345678903") == 1 }, "запрос не сделан")
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
 
-	time.Sleep(30 * time.Millisecond)
-	stop()
+		go func() { done <- NewProcessor(client, store, tick, 1, zap.NewNop()).Run(ctx) }()
 
-	assert.Equal(t, 1, client.attemptsFor("12345678903"), "во время паузы запросов нет")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		assert.Len(t, client.snapshot(), 1, "второй заказ ждёт у gate")
+
+		cancel()
+		require.NoError(t, <-done)
+		assert.Len(t, client.snapshot(), 1, "после отмены запрос не отправлен")
+	})
 }
