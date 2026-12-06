@@ -74,7 +74,8 @@ func TestLogging(t *testing.T) {
 	assert.Equal(t, "POST", fields["method"])
 	assert.Equal(t, "/api/user/orders", fields["path"])
 	assert.EqualValues(t, http.StatusAccepted, fields["status"])
-	assert.EqualValues(t, 5, fields["size"])
+	assert.EqualValues(t, 5, fields["bytes_sent"])
+	assert.Equal(t, "", fields["encoding"])
 	assert.Contains(t, fields, "duration")
 
 	for name, v := range fields {
@@ -82,6 +83,30 @@ func TestLogging(t *testing.T) {
 			assert.NotContains(t, s, "MARKER", "поле %s", name)
 		}
 	}
+}
+
+func TestLoggingCompressedResponse(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+
+	body := strings.Repeat(`{"number":"12345678903","status":"PROCESSED"}`, 50)
+
+	h := Logging(zap.New(core))(Gzip(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	})))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/user/orders", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	require.Equal(t, 1, logs.Len())
+
+	fields := logs.All()[0].ContextMap()
+	assert.Equal(t, "gzip", fields["encoding"])
+	assert.EqualValues(t, rec.Body.Len(), fields["bytes_sent"], "считаются байты, ушедшие в сеть")
+	assert.Less(t, rec.Body.Len(), len(body))
 }
 
 func TestLoggingDefaultStatus(t *testing.T) {
