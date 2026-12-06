@@ -35,7 +35,27 @@ func newTestClient(t *testing.T, h http.Handler) *Client {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 
-	return NewClient(srv.URL, time.Second)
+	c := NewClient(srv.URL, time.Second)
+	c.backoff = time.Millisecond
+
+	return c
+}
+
+func sequence(calls *atomic.Int32, codes ...int) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		n := int(calls.Add(1))
+		code := codes[min(n, len(codes))-1]
+
+		if code == http.StatusOK {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(`{"order": "12345678903", "status": "PROCESSED", "accrual": 500}`))
+
+			return
+		}
+
+		w.WriteHeader(code)
+	}
 }
 
 func money(v model.Money) *model.Money {
@@ -56,6 +76,8 @@ func TestNewClient(t *testing.T) {
 	assert.Equal(t, DefaultTimeout, NewClient("http://accrual", 0).http.Timeout)
 	assert.Equal(t, DefaultTimeout, NewClient("http://accrual", -time.Second).http.Timeout)
 	assert.Equal(t, 2*time.Second, NewClient("http://accrual", 2*time.Second).http.Timeout)
+	assert.Equal(t, DefaultAttempts, NewClient("http://accrual", 0).attempts)
+	assert.Equal(t, DefaultBackoff, NewClient("http://accrual", 0).backoff)
 	assert.Equal(t, "http://accrual", NewClient("http://accrual/", time.Second).baseURL)
 }
 
@@ -211,6 +233,104 @@ func TestOrderUnexpectedStatus(t *testing.T) {
 	}
 }
 
+func TestOrderRetriesTransientStatus(t *testing.T) {
+	for _, code := range []int{
+		http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+	} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var calls atomic.Int32
+
+			c := newTestClient(t, sequence(&calls, code, code, http.StatusOK))
+
+			got, err := c.Order(t.Context(), number)
+
+			require.NoError(t, err)
+			assert.Equal(t, Result{Status: StatusProcessed, Accrual: money(50000)}, got)
+			assert.EqualValues(t, 3, calls.Load())
+		})
+	}
+}
+
+func TestOrderGivesUpAfterAttempts(t *testing.T) {
+	var calls atomic.Int32
+
+	c := newTestClient(t, sequence(&calls, http.StatusServiceUnavailable))
+
+	_, err := c.Order(t.Context(), number)
+
+	var statusErr *StatusError
+
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, http.StatusServiceUnavailable, statusErr.Code)
+	assert.EqualValues(t, DefaultAttempts, calls.Load())
+}
+
+func TestOrderDoesNotRetryPermanentResponses(t *testing.T) {
+	for _, code := range []int{
+		http.StatusNoContent, http.StatusTooManyRequests, http.StatusNotFound,
+		http.StatusBadRequest, http.StatusNotImplemented,
+	} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var calls atomic.Int32
+
+			c := newTestClient(t, sequence(&calls, code, http.StatusOK))
+
+			_, err := c.Order(t.Context(), number)
+
+			require.Error(t, err)
+			assert.EqualValues(t, 1, calls.Load())
+		})
+	}
+}
+
+func TestOrderDoesNotRetryBadBody(t *testing.T) {
+	var calls atomic.Int32
+
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		respond(http.StatusOK, `<html>`)(w, r)
+	}))
+
+	_, err := c.Order(t.Context(), number)
+
+	require.ErrorIs(t, err, ErrBadResponse)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestOrderBackoffInterruptedByContext(t *testing.T) {
+	var calls atomic.Int32
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	c := newTestClient(t, sequence(&calls, http.StatusServiceUnavailable))
+	c.backoff = time.Hour
+
+	start := time.Now()
+	_, err := c.Order(ctx, number)
+
+	var statusErr *StatusError
+
+	require.ErrorAs(t, err, &statusErr)
+	assert.EqualValues(t, 1, calls.Load())
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestJitter(t *testing.T) {
+	for _, d := range []time.Duration{2, time.Millisecond, DefaultBackoff, time.Hour} {
+		for range 1000 {
+			got := jitter(d)
+
+			assert.GreaterOrEqual(t, got, d/2)
+			assert.Less(t, got, d)
+		}
+	}
+
+	assert.Equal(t, time.Duration(0), jitter(0))
+	assert.Equal(t, time.Duration(1), jitter(1))
+}
+
 func TestOrderBadResponse(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -303,6 +423,7 @@ func TestOrderTimeout(t *testing.T) {
 func TestOrderServerUnavailable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	c := NewClient(srv.URL, time.Second)
+	c.backoff = time.Millisecond
 	srv.Close()
 
 	_, err := c.Order(t.Context(), number)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +21,9 @@ const (
 
 	DefaultRetryAfter = 60 * time.Second
 	MaxRetryAfter     = 5 * time.Minute
+
+	DefaultAttempts = 3
+	DefaultBackoff  = 100 * time.Millisecond
 
 	maxResponseSize = 1 << 20
 )
@@ -69,8 +73,10 @@ type Result struct {
 }
 
 type Client struct {
-	baseURL string
-	http    *http.Client
+	baseURL  string
+	http     *http.Client
+	attempts int
+	backoff  time.Duration
 }
 
 func NewClient(baseURL string, timeout time.Duration) *Client {
@@ -79,8 +85,10 @@ func NewClient(baseURL string, timeout time.Duration) *Client {
 	}
 
 	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: timeout},
+		baseURL:  strings.TrimRight(baseURL, "/"),
+		http:     &http.Client{Timeout: timeout},
+		attempts: DefaultAttempts,
+		backoff:  DefaultBackoff,
 	}
 }
 
@@ -93,6 +101,23 @@ func (c *Client) Order(ctx context.Context, number string) (Result, error) {
 
 	req.Header.Set("Accept", "application/json")
 
+	delay := c.backoff
+
+	for attempt := 1; ; attempt++ {
+		result, err := c.do(req, number)
+		if err == nil || attempt >= c.attempts || !retryable(ctx, err) {
+			return result, err
+		}
+
+		if sleep(ctx, jitter(delay)) != nil {
+			return Result{}, err
+		}
+
+		delay *= 2
+	}
+}
+
+func (c *Client) do(req *http.Request, number string) (Result, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return Result{}, fmt.Errorf("accrual: request: %w", err)
@@ -112,6 +137,48 @@ func (c *Client) Order(ctx context.Context, number string) (Result, error) {
 		return Result{}, &TooManyRequestsError{RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
 	default:
 		return Result{}, &StatusError{Code: resp.StatusCode}
+	}
+}
+
+func retryable(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+
+	var statusErr *StatusError
+	if errors.As(err, &statusErr) {
+		switch statusErr.Code {
+		case http.StatusInternalServerError, http.StatusBadGateway,
+			http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		default:
+			return false
+		}
+	}
+
+	var urlErr *url.Error
+
+	return errors.As(err, &urlErr)
+}
+
+func jitter(d time.Duration) time.Duration {
+	half := d / 2
+	if half <= 0 {
+		return d
+	}
+
+	return half + rand.N(d-half)
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
 }
 
