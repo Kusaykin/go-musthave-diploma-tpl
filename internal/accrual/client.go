@@ -26,6 +26,8 @@ const (
 	DefaultBackoff  = 100 * time.Millisecond
 
 	maxResponseSize = 1 << 20
+
+	maxRetryAfterHeader = 64
 )
 
 type Status string
@@ -53,6 +55,8 @@ var (
 
 type TooManyRequestsError struct {
 	RetryAfter time.Duration
+	Defaulted  bool
+	Header     string
 }
 
 func (e *TooManyRequestsError) Error() string {
@@ -134,7 +138,10 @@ func (c *Client) do(req *http.Request, number string) (Result, error) {
 	case http.StatusNoContent:
 		return Result{}, ErrNotRegistered
 	case http.StatusTooManyRequests:
-		return Result{}, &TooManyRequestsError{RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+		header := resp.Header.Get("Retry-After")
+		pause, defaulted := retryAfter(header)
+
+		return Result{}, &TooManyRequestsError{RetryAfter: pause, Defaulted: defaulted, Header: truncate(header)}
 	default:
 		return Result{}, &StatusError{Code: resp.StatusCode}
 	}
@@ -210,15 +217,23 @@ func decodeResult(body io.Reader, number string) (Result, error) {
 	return result, nil
 }
 
-func retryAfter(header string) time.Duration {
+func retryAfter(header string) (time.Duration, bool) {
 	seconds, err := strconv.ParseInt(strings.TrimSpace(header), 10, 64)
 	if err != nil || seconds <= 0 {
-		return DefaultRetryAfter
+		return DefaultRetryAfter, true
 	}
 
 	if seconds > int64(MaxRetryAfter/time.Second) {
-		return MaxRetryAfter
+		return MaxRetryAfter, false
 	}
 
-	return time.Duration(seconds) * time.Second
+	return time.Duration(seconds) * time.Second, false
+}
+
+func truncate(s string) string {
+	if len(s) <= maxRetryAfterHeader {
+		return s
+	}
+
+	return strings.ToValidUTF8(s[:maxRetryAfterHeader], "")
 }

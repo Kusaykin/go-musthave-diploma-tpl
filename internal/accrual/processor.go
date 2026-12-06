@@ -154,7 +154,7 @@ func (p *Processor) process(ctx context.Context, number string, failed *failures
 	case ctx.Err() != nil:
 	case errors.As(err, &tooMany):
 		p.gate.Pause(tooMany.RetryAfter)
-		p.log.Warn("accrual: too many requests, polling is paused", zap.Duration("retry_after", tooMany.RetryAfter))
+		p.log.Warn("accrual: too many requests, polling is paused", retryAfterFields(tooMany)...)
 	case errors.Is(err, ErrNotRegistered):
 		p.save(ctx, number, p.store.TouchOrder(ctx, number))
 	case errors.Is(err, model.ErrMoneyTooLarge), errors.Is(err, model.ErrMoneyNegative):
@@ -168,6 +168,19 @@ func (p *Processor) process(ctx context.Context, number string, failed *failures
 		failed.add(number, err)
 		p.save(ctx, number, p.store.TouchOrder(ctx, number))
 	}
+}
+
+func retryAfterFields(e *TooManyRequestsError) []zap.Field {
+	fields := []zap.Field{
+		zap.Duration("retry_after", e.RetryAfter),
+		zap.Bool("retry_after_default", e.Defaulted),
+	}
+
+	if e.Defaulted {
+		fields = append(fields, zap.String("retry_after_header", e.Header))
+	}
+
+	return fields
 }
 
 func (p *Processor) apply(ctx context.Context, number string, result Result) error {

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
@@ -505,6 +506,49 @@ func TestProcessorPausesAllWorkersOn429(t *testing.T) {
 	assert.Equal(t, 2, client.attemptsFor("order-00"), "заказ, получивший 429, опрошен повторно после паузы")
 	assert.Zero(t, store.state("order-00").touched, "заказ, получивший 429, не трогается")
 	assert.NotEmpty(t, logs.FilterMessageSnippet("too many requests").All())
+}
+
+func TestRetryAfterFields(t *testing.T) {
+	fromHeader := fieldsMap(retryAfterFields(&TooManyRequestsError{RetryAfter: 3 * time.Second, Header: "3"}))
+	assert.Equal(t, map[string]any{"retry_after": 3 * time.Second, "retry_after_default": false}, fromHeader)
+
+	defaulted := fieldsMap(retryAfterFields(&TooManyRequestsError{
+		RetryAfter: DefaultRetryAfter, Defaulted: true, Header: "soon",
+	}))
+	assert.Equal(t, map[string]any{
+		"retry_after":         DefaultRetryAfter,
+		"retry_after_default": true,
+		"retry_after_header":  "soon",
+	}, defaulted)
+}
+
+func TestProcessorLogsRetryAfterDefault(t *testing.T) {
+	store := newFakeStore("order-00")
+
+	client := newFakeClient(func(string, int) (Result, error) {
+		return Result{}, &TooManyRequestsError{RetryAfter: time.Hour, Defaulted: true}
+	})
+
+	core, logs := observer.New(zap.WarnLevel)
+
+	runProcessor(t, NewProcessor(client, store, time.Millisecond, 1, zap.New(core)))
+
+	eventually(t, func() bool {
+		return logs.FilterMessageSnippet("too many requests").Len() > 0
+	}, "нет предупреждения о 429")
+
+	fields := logs.FilterMessageSnippet("too many requests").All()[0].ContextMap()
+	assert.Equal(t, true, fields["retry_after_default"])
+	assert.Equal(t, "", fields["retry_after_header"], "пустой заголовок виден в журнале")
+}
+
+func fieldsMap(fields []zap.Field) map[string]any {
+	enc := zapcore.NewMapObjectEncoder()
+	for _, f := range fields {
+		f.AddTo(enc)
+	}
+
+	return enc.Fields
 }
 
 func TestProcessorSurvivesStoreErrors(t *testing.T) {
