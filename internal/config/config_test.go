@@ -24,6 +24,7 @@ func envMap(m map[string]string) LookupEnv {
 func TestDefault(t *testing.T) {
 	assert.Equal(t, Config{
 		RunAddress:          "localhost:8080",
+		LogLevel:            "info",
 		AccrualPollInterval: time.Second,
 		AccrualWorkers:      4,
 	}, Default())
@@ -47,18 +48,20 @@ func TestLoadSources(t *testing.T) {
 		DatabaseURI:    testDSN,
 		AccrualAddress: "http://accrual:8081",
 		AuthSecret:     sample,
+		LogLevel:       "debug",
 
 		AccrualPollInterval: 5 * time.Second,
 		AccrualWorkers:      8,
 	}
 
-	fullArgs := []string{"-a=example:9090", "-d", testDSN, "-r=http://accrual:8081", "-s", sample, "-p=5", "-w=8"}
+	fullArgs := []string{"-a=example:9090", "-d", testDSN, "-r=http://accrual:8081", "-s", sample, "-l=debug", "-p=5", "-w=8"}
 
 	fullEnv := map[string]string{
 		"RUN_ADDRESS":            "example:9090",
 		"DATABASE_URI":           testDSN,
 		"ACCRUAL_SYSTEM_ADDRESS": "http://accrual:8081",
 		envAuthSecret:            sample,
+		"LOG_LEVEL":              "debug",
 		"ACCRUAL_POLL_INTERVAL":  "5",
 		"ACCRUAL_WORKERS":        "8",
 	}
@@ -68,6 +71,7 @@ func TestLoadSources(t *testing.T) {
 		"DATABASE_URI":           "",
 		"ACCRUAL_SYSTEM_ADDRESS": "",
 		envAuthSecret:            "",
+		"LOG_LEVEL":              "",
 		"ACCRUAL_POLL_INTERVAL":  "",
 		"ACCRUAL_WORKERS":        "",
 	}
@@ -82,7 +86,7 @@ func TestLoadSources(t *testing.T) {
 		{name: "только окружение", env: fullEnv, want: full},
 		{
 			name: "окружение приоритетнее флага",
-			args: []string{"-a=flag:1", "-d=dbname=flag", "-r=http://flag:1", "-s=flag", "-p=30", "-w=2"},
+			args: []string{"-a=flag:1", "-d=dbname=flag", "-r=http://flag:1", "-s=flag", "-l=error", "-p=30", "-w=2"},
 			env:  fullEnv,
 			want: full,
 		},
@@ -94,6 +98,7 @@ func TestLoadSources(t *testing.T) {
 			want: Config{
 				RunAddress:          "example:9090",
 				DatabaseURI:         testDSN,
+				LogLevel:            "info",
 				AccrualPollInterval: time.Second,
 				AccrualWorkers:      4,
 			},
@@ -136,6 +141,29 @@ func TestLoadAccrualAddress(t *testing.T) {
 	}
 }
 
+func TestLoadLogLevel(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"debug", "debug"},
+		{"info", "info"},
+		{"warn", "warn"},
+		{"error", "error"},
+		{"DEBUG", "debug"},
+		{"Warn", "warn"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			cfg, err := Load([]string{"-d", testDSN}, envMap(map[string]string{"LOG_LEVEL": tt.in}), io.Discard)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.LogLevel)
+		})
+	}
+}
+
 func TestLoadErrors(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -156,6 +184,16 @@ func TestLoadErrors(t *testing.T) {
 		{name: "нулевой интервал", args: []string{"-d", testDSN, "-p=0"}, wantText: errNotPositive.Error()},
 		{name: "ноль воркеров", args: []string{"-d", testDSN, "-w=0"}, wantText: errNotPositive.Error()},
 		{name: "слишком много воркеров", args: []string{"-d", testDSN, "-w=65"}, wantText: errTooLarge.Error()},
+		{name: "неизвестный уровень логирования", args: []string{"-d", testDSN, "-l=verbose"}, wantText: errBadLogLevel.Error()},
+		{name: "уровень dpanic не поддерживается", args: []string{"-d", testDSN, "-l=dpanic"}, wantText: errBadLogLevel.Error()},
+		{name: "уровень fatal не поддерживается", args: []string{"-d", testDSN, "-l=fatal"}, wantText: errBadLogLevel.Error()},
+		{name: "пустой уровень логирования", args: []string{"-d", testDSN, "-l="}, wantText: errBadLogLevel.Error()},
+		{
+			name:    "уровень логирования из окружения некорректен",
+			args:    []string{"-d", testDSN},
+			env:     map[string]string{"LOG_LEVEL": "trace"},
+			wantErr: errBadLogLevel,
+		},
 		{name: "воркеры не число", args: []string{"-d", testDSN, "-w=many"}, wantText: errNotInt.Error()},
 		{
 			name:    "интервал из окружения с единицами",
@@ -220,7 +258,7 @@ func TestLoadHelp(t *testing.T) {
 	assert.Equal(t, 0, ExitCode(err))
 
 	for _, want := range []string{"-a", "-d", "-r", "-s", "RUN_ADDRESS", "DATABASE_URI", "ACCRUAL_SYSTEM_ADDRESS", envAuthSecret,
-		"-p", "-w", "ACCRUAL_POLL_INTERVAL", "ACCRUAL_WORKERS"} {
+		"-l", "LOG_LEVEL", "-p", "-w", "ACCRUAL_POLL_INTERVAL", "ACCRUAL_WORKERS"} {
 		assert.Contains(t, out.String(), want)
 	}
 }
@@ -240,6 +278,7 @@ func TestLoadErrorsDoNotLeakValues(t *testing.T) {
 		{"некорректный адрес accrual", []string{"-d", testDSN, "-r", "ftp://" + marker}, nil},
 		{"некорректный интервал из окружения", []string{"-d", testDSN}, map[string]string{"ACCRUAL_POLL_INTERVAL": marker}},
 		{"некорректное число воркеров из окружения", []string{"-d", testDSN}, map[string]string{"ACCRUAL_WORKERS": marker}},
+		{"некорректный уровень логирования из окружения", []string{"-d", testDSN}, map[string]string{"LOG_LEVEL": marker}},
 		{"некорректная переменная", []string{"-d", testDSN}, map[string]string{"ACCRUAL_SYSTEM_ADDRESS": "ftp://" + marker}},
 	}
 

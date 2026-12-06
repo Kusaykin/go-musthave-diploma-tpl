@@ -11,6 +11,7 @@ import (
 
 const (
 	DefaultRunAddress          = "localhost:8080"
+	DefaultLogLevel            = "info"
 	DefaultAccrualPollInterval = time.Second
 	DefaultAccrualWorkers      = 4
 	MaxAccrualWorkers          = 64
@@ -19,6 +20,7 @@ const (
 	envDatabaseURI    = "DATABASE_URI"
 	envAccrualAddress = "ACCRUAL_SYSTEM_ADDRESS"
 	envAuthSecret     = "AUTH_SECRET"
+	envLogLevel       = "LOG_LEVEL"
 
 	envAccrualPollInterval = "ACCRUAL_POLL_INTERVAL"
 	envAccrualWorkers      = "ACCRUAL_WORKERS"
@@ -35,6 +37,7 @@ type Config struct {
 	DatabaseURI    string
 	AccrualAddress string
 	AuthSecret     string
+	LogLevel       string
 
 	AccrualPollInterval time.Duration
 	AccrualWorkers      int
@@ -43,6 +46,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		RunAddress:          DefaultRunAddress,
+		LogLevel:            DefaultLogLevel,
 		AccrualPollInterval: DefaultAccrualPollInterval,
 		AccrualWorkers:      DefaultAccrualWorkers,
 	}
@@ -56,6 +60,8 @@ func Load(args []string, lookup LookupEnv, errOut io.Writer) (Config, error) {
 	fs.stringVar(&cfg.DatabaseURI, "d", envDatabaseURI, "`строка` подключения к PostgreSQL (обязательна)")
 	fs.stringVar(&cfg.AccrualAddress, "r", envAccrualAddress, "`адрес` системы расчёта начислений")
 	fs.stringVar(&cfg.AuthSecret, "s", envAuthSecret, "`ключ` подписи токенов (пусто — случайный при каждом запуске)")
+	fs.logLevelVar(&cfg.LogLevel, "l", envLogLevel,
+		"`уровень` логирования: debug, info, warn, error")
 	fs.secondsVar(&cfg.AccrualPollInterval, "p", envAccrualPollInterval,
 		"период опроса системы расчёта начислений, `секунды`")
 	fs.boundedIntVar(&cfg.AccrualWorkers, MaxAccrualWorkers, "w", envAccrualWorkers,

@@ -39,7 +39,7 @@ func main() {
 		os.Exit(config.ExitCode(err))
 	}
 
-	log, err := logger.NewJSON("info")
+	log, err := logger.NewJSON(cfg.LogLevel)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -199,6 +199,7 @@ func shutdown(srv *http.Server, timeout time.Duration, log *zap.Logger) error {
 func startupFields(cfg config.Config) []zap.Field {
 	return []zap.Field{
 		zap.String("run_address", cfg.RunAddress),
+		zap.String("log_level", cfg.LogLevel),
 		zap.Bool("accrual_configured", cfg.AccrualAddress != ""),
 		zap.String("accrual_address", cfg.AccrualAddress),
 		zap.Bool("auth_secret_configured", cfg.AuthSecret != ""),
