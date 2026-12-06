@@ -44,30 +44,45 @@ func (s *Storage) Withdraw(ctx context.Context, userID model.UserID, order strin
 	}
 	defer tx.Rollback(ctx)
 
+	// Строка баланса блокируется до конца транзакции: другие списания и начисления этого
+	// пользователя ждут здесь, поэтому результат сравнения остаётся верным до самого UPDATE.
+	var enough bool
+
+	err = tx.QueryRow(ctx,
+		`SELECT current >= $2::numeric FROM balances WHERE user_id = $1::uuid FOR UPDATE`,
+		string(userID), sum.String()).Scan(&enough)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return model.ErrUserNotFound
+	}
+
+	if err != nil {
+		return fmt.Errorf("withdraw: lock balance: %w", err)
+	}
+
 	_, err = tx.Exec(ctx,
 		`INSERT INTO withdrawals (user_id, order_number, sum) VALUES ($1::uuid, $2, $3::numeric)`,
 		string(userID), order, sum.String())
-
-	switch {
-	case isUniqueViolation(err):
+	if isUniqueViolation(err) {
 		return model.ErrWithdrawalExists
-	case isForeignKeyViolation(err):
-		return model.ErrUserNotFound
-	case err != nil:
+	}
+
+	if err != nil {
 		return fmt.Errorf("withdraw: insert withdrawal: %w", err)
 	}
 
-	tag, err := tx.Exec(ctx,
+	// Проверка средств намеренно стоит после вставки. Если клиент повторит уже прошедшее списание,
+	// которое обнулило баланс, он получит ErrWithdrawalExists, а не ErrInsufficientFunds.
+	if !enough {
+		return model.ErrInsufficientFunds
+	}
+
+	_, err = tx.Exec(ctx,
 		`UPDATE balances
 		    SET current = current - $2::numeric, withdrawn = withdrawn + $2::numeric
-		  WHERE user_id = $1::uuid AND current >= $2::numeric`,
+		  WHERE user_id = $1::uuid`,
 		string(userID), sum.String())
 	if err != nil {
 		return fmt.Errorf("withdraw: update balance: %w", err)
-	}
-
-	if tag.RowsAffected() == 0 {
-		return model.ErrInsufficientFunds
 	}
 
 	if err := tx.Commit(ctx); err != nil {
