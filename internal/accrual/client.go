@@ -113,8 +113,8 @@ func (c *Client) Order(ctx context.Context, number string) (Result, error) {
 			return result, err
 		}
 
-		if sleep(ctx, jitter(delay)) != nil {
-			return Result{}, err
+		if sleepErr := sleep(ctx, jitter(delay)); sleepErr != nil {
+			return Result{}, sleepErr
 		}
 
 		delay *= 2

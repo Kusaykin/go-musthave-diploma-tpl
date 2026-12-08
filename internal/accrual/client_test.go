@@ -332,9 +332,7 @@ func TestOrderBackoffInterruptedByContext(t *testing.T) {
 	start := time.Now()
 	_, err := c.Order(ctx, number)
 
-	var statusErr *StatusError
-
-	require.ErrorAs(t, err, &statusErr)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.EqualValues(t, 1, calls.Load())
 	assert.Less(t, time.Since(start), 5*time.Second)
 }
