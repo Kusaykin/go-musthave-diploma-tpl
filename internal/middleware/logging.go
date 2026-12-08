@@ -47,7 +47,8 @@ func Logging(log *zap.Logger) func(http.Handler) http.Handler {
 				zap.String("method", r.Method),
 				zap.String("path", r.URL.Path),
 				zap.Int("status", rw.status),
-				zap.Int("size", rw.size),
+				zap.Int("bytes_sent", rw.size),
+				zap.String("encoding", rw.Header().Get("Content-Encoding")),
 				zap.Duration("duration", time.Since(start)),
 			)
 		})

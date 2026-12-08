@@ -19,6 +19,7 @@ var (
 	errNotInt      = errors.New("ожидается целое число")
 	errNotPositive = errors.New("значение должно быть больше нуля")
 	errTooLarge    = errors.New("значение слишком велико")
+	errBadLogLevel = errors.New("ожидается один из уровней: debug, info, warn, error")
 )
 
 type secondsValue struct {
@@ -66,6 +67,31 @@ func (v boundedIntValue) String() string {
 	}
 
 	return strconv.Itoa(*v.dst)
+}
+
+type logLevelValue struct {
+	dst *string
+}
+
+func (v logLevelValue) Set(s string) error {
+	lvl := strings.ToLower(s)
+
+	switch lvl {
+	case "debug", "info", "warn", "error":
+		*v.dst = lvl
+
+		return nil
+	default:
+		return errBadLogLevel
+	}
+}
+
+func (v logLevelValue) String() string {
+	if v.dst == nil {
+		return ""
+	}
+
+	return *v.dst
 }
 
 func parsePositive(s string, limit int64, errFormat error) (int64, error) {
@@ -119,6 +145,11 @@ func (fs *flagSet) secondsVar(dst *time.Duration, name, env, usage string) {
 
 func (fs *flagSet) boundedIntVar(dst *int, limit int, name, env, usage string) {
 	fs.Var(boundedIntValue{dst: dst, max: limit}, name, usage)
+	fs.bindEnv(env, name)
+}
+
+func (fs *flagSet) logLevelVar(dst *string, name, env, usage string) {
+	fs.Var(logLevelValue{dst: dst}, name, usage)
 	fs.bindEnv(env, name)
 }
 

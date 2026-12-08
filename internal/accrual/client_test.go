@@ -35,7 +35,27 @@ func newTestClient(t *testing.T, h http.Handler) *Client {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 
-	return NewClient(srv.URL, time.Second)
+	c := NewClient(srv.URL, time.Second)
+	c.backoff = time.Millisecond
+
+	return c
+}
+
+func sequence(calls *atomic.Int32, codes ...int) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		n := int(calls.Add(1))
+		code := codes[min(n, len(codes))-1]
+
+		if code == http.StatusOK {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(`{"order": "12345678903", "status": "PROCESSED", "accrual": 500}`))
+
+			return
+		}
+
+		w.WriteHeader(code)
+	}
 }
 
 func money(v model.Money) *model.Money {
@@ -56,6 +76,8 @@ func TestNewClient(t *testing.T) {
 	assert.Equal(t, DefaultTimeout, NewClient("http://accrual", 0).http.Timeout)
 	assert.Equal(t, DefaultTimeout, NewClient("http://accrual", -time.Second).http.Timeout)
 	assert.Equal(t, 2*time.Second, NewClient("http://accrual", 2*time.Second).http.Timeout)
+	assert.Equal(t, DefaultAttempts, NewClient("http://accrual", 0).attempts)
+	assert.Equal(t, DefaultBackoff, NewClient("http://accrual", 0).backoff)
 	assert.Equal(t, "http://accrual", NewClient("http://accrual/", time.Second).baseURL)
 }
 
@@ -155,23 +177,24 @@ func TestOrderNotRegistered(t *testing.T) {
 
 func TestOrderTooManyRequests(t *testing.T) {
 	tests := []struct {
-		name   string
-		header []string
-		want   time.Duration
+		name          string
+		header        []string
+		want          time.Duration
+		wantDefaulted bool
 	}{
-		{"секунды", []string{"Retry-After", "3"}, 3 * time.Second},
-		{"как у accrual", []string{"Retry-After", "60"}, time.Minute},
-		{"пробелы", []string{"Retry-After", " 7 "}, 7 * time.Second},
-		{"нет заголовка", nil, DefaultRetryAfter},
-		{"мусор", []string{"Retry-After", "soon"}, DefaultRetryAfter},
-		{"дробное число", []string{"Retry-After", "1.5"}, DefaultRetryAfter},
-		{"дата", []string{"Retry-After", "Wed, 21 Oct 2015 07:28:00 GMT"}, DefaultRetryAfter},
-		{"ноль", []string{"Retry-After", "0"}, DefaultRetryAfter},
-		{"отрицательное", []string{"Retry-After", "-5"}, DefaultRetryAfter},
-		{"верхняя граница", []string{"Retry-After", "300"}, MaxRetryAfter},
-		{"больше границы", []string{"Retry-After", "301"}, MaxRetryAfter},
-		{"огромное", []string{"Retry-After", "9223372036854775807"}, MaxRetryAfter},
-		{"вне int64", []string{"Retry-After", "99999999999999999999"}, DefaultRetryAfter},
+		{"секунды", []string{"Retry-After", "3"}, 3 * time.Second, false},
+		{"как у accrual", []string{"Retry-After", "60"}, time.Minute, false},
+		{"пробелы", []string{"Retry-After", " 7 "}, 7 * time.Second, false},
+		{"нет заголовка", nil, DefaultRetryAfter, true},
+		{"мусор", []string{"Retry-After", "soon"}, DefaultRetryAfter, true},
+		{"дробное число", []string{"Retry-After", "1.5"}, DefaultRetryAfter, true},
+		{"дата", []string{"Retry-After", "Wed, 21 Oct 2015 07:28:00 GMT"}, DefaultRetryAfter, true},
+		{"ноль", []string{"Retry-After", "0"}, DefaultRetryAfter, true},
+		{"отрицательное", []string{"Retry-After", "-5"}, DefaultRetryAfter, true},
+		{"верхняя граница", []string{"Retry-After", "300"}, MaxRetryAfter, false},
+		{"больше границы", []string{"Retry-After", "301"}, MaxRetryAfter, false},
+		{"огромное", []string{"Retry-After", "9223372036854775807"}, MaxRetryAfter, false},
+		{"вне int64", []string{"Retry-After", "99999999999999999999"}, DefaultRetryAfter, true},
 	}
 
 	for _, tt := range tests {
@@ -185,10 +208,31 @@ func TestOrderTooManyRequests(t *testing.T) {
 
 			require.ErrorAs(t, err, &tooMany)
 			assert.Equal(t, tt.want, tooMany.RetryAfter)
+			assert.Equal(t, tt.wantDefaulted, tooMany.Defaulted)
+
+			if len(tt.header) == 2 {
+				// net/http сам обрезает пробелы по краям значения заголовка.
+				assert.Equal(t, strings.TrimSpace(tt.header[1]), tooMany.Header)
+			} else {
+				assert.Empty(t, tooMany.Header)
+			}
 			assert.Equal(t, Result{}, got)
 			assert.Contains(t, err.Error(), tt.want.String())
 		})
 	}
+}
+
+func TestOrderTooManyRequestsTruncatesHeader(t *testing.T) {
+	long := strings.Repeat("x", maxRetryAfterHeader+10)
+	c := newTestClient(t, respond(http.StatusTooManyRequests, "", "Retry-After", long))
+
+	_, err := c.Order(t.Context(), number)
+
+	var tooMany *TooManyRequestsError
+
+	require.ErrorAs(t, err, &tooMany)
+	assert.True(t, tooMany.Defaulted)
+	assert.Equal(t, long[:maxRetryAfterHeader], tooMany.Header)
 }
 
 func TestOrderUnexpectedStatus(t *testing.T) {
@@ -209,6 +253,102 @@ func TestOrderUnexpectedStatus(t *testing.T) {
 			assert.NotErrorIs(t, err, ErrNotRegistered)
 		})
 	}
+}
+
+func TestOrderRetriesTransientStatus(t *testing.T) {
+	for _, code := range []int{
+		http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+	} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var calls atomic.Int32
+
+			c := newTestClient(t, sequence(&calls, code, code, http.StatusOK))
+
+			got, err := c.Order(t.Context(), number)
+
+			require.NoError(t, err)
+			assert.Equal(t, Result{Status: StatusProcessed, Accrual: money(50000)}, got)
+			assert.EqualValues(t, 3, calls.Load())
+		})
+	}
+}
+
+func TestOrderGivesUpAfterAttempts(t *testing.T) {
+	var calls atomic.Int32
+
+	c := newTestClient(t, sequence(&calls, http.StatusServiceUnavailable))
+
+	_, err := c.Order(t.Context(), number)
+
+	var statusErr *StatusError
+
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, http.StatusServiceUnavailable, statusErr.Code)
+	assert.EqualValues(t, DefaultAttempts, calls.Load())
+}
+
+func TestOrderDoesNotRetryPermanentResponses(t *testing.T) {
+	for _, code := range []int{
+		http.StatusNoContent, http.StatusTooManyRequests, http.StatusNotFound,
+		http.StatusBadRequest, http.StatusNotImplemented,
+	} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var calls atomic.Int32
+
+			c := newTestClient(t, sequence(&calls, code, http.StatusOK))
+
+			_, err := c.Order(t.Context(), number)
+
+			require.Error(t, err)
+			assert.EqualValues(t, 1, calls.Load())
+		})
+	}
+}
+
+func TestOrderDoesNotRetryBadBody(t *testing.T) {
+	var calls atomic.Int32
+
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		respond(http.StatusOK, `<html>`)(w, r)
+	}))
+
+	_, err := c.Order(t.Context(), number)
+
+	require.ErrorIs(t, err, ErrBadResponse)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestOrderBackoffInterruptedByContext(t *testing.T) {
+	var calls atomic.Int32
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	c := newTestClient(t, sequence(&calls, http.StatusServiceUnavailable))
+	c.backoff = time.Hour
+
+	start := time.Now()
+	_, err := c.Order(ctx, number)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.EqualValues(t, 1, calls.Load())
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestJitter(t *testing.T) {
+	for _, d := range []time.Duration{2, time.Millisecond, DefaultBackoff, time.Hour} {
+		for range 1000 {
+			got := jitter(d)
+
+			assert.GreaterOrEqual(t, got, d/2)
+			assert.Less(t, got, d)
+		}
+	}
+
+	assert.Equal(t, time.Duration(0), jitter(0))
+	assert.Equal(t, time.Duration(1), jitter(1))
 }
 
 func TestOrderBadResponse(t *testing.T) {
@@ -303,6 +443,7 @@ func TestOrderTimeout(t *testing.T) {
 func TestOrderServerUnavailable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	c := NewClient(srv.URL, time.Second)
+	c.backoff = time.Millisecond
 	srv.Close()
 
 	_, err := c.Order(t.Context(), number)

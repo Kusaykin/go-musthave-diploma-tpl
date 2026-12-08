@@ -7,11 +7,13 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/Kusaykin/go-musthave-diploma-tpl/internal/model"
@@ -506,6 +508,49 @@ func TestProcessorPausesAllWorkersOn429(t *testing.T) {
 	assert.NotEmpty(t, logs.FilterMessageSnippet("too many requests").All())
 }
 
+func TestRetryAfterFields(t *testing.T) {
+	fromHeader := fieldsMap(retryAfterFields(&TooManyRequestsError{RetryAfter: 3 * time.Second, Header: "3"}))
+	assert.Equal(t, map[string]any{"retry_after": 3 * time.Second, "retry_after_default": false}, fromHeader)
+
+	defaulted := fieldsMap(retryAfterFields(&TooManyRequestsError{
+		RetryAfter: DefaultRetryAfter, Defaulted: true, Header: "soon",
+	}))
+	assert.Equal(t, map[string]any{
+		"retry_after":         DefaultRetryAfter,
+		"retry_after_default": true,
+		"retry_after_header":  "soon",
+	}, defaulted)
+}
+
+func TestProcessorLogsRetryAfterDefault(t *testing.T) {
+	store := newFakeStore("order-00")
+
+	client := newFakeClient(func(string, int) (Result, error) {
+		return Result{}, &TooManyRequestsError{RetryAfter: time.Hour, Defaulted: true}
+	})
+
+	core, logs := observer.New(zap.WarnLevel)
+
+	runProcessor(t, NewProcessor(client, store, time.Millisecond, 1, zap.New(core)))
+
+	eventually(t, func() bool {
+		return logs.FilterMessageSnippet("too many requests").Len() > 0
+	}, "нет предупреждения о 429")
+
+	fields := logs.FilterMessageSnippet("too many requests").All()[0].ContextMap()
+	assert.Equal(t, true, fields["retry_after_default"])
+	assert.Equal(t, "", fields["retry_after_header"], "пустой заголовок виден в журнале")
+}
+
+func fieldsMap(fields []zap.Field) map[string]any {
+	enc := zapcore.NewMapObjectEncoder()
+	for _, f := range fields {
+		f.AddTo(enc)
+	}
+
+	return enc.Fields
+}
+
 func TestProcessorSurvivesStoreErrors(t *testing.T) {
 	core, logs := observer.New(zap.ErrorLevel)
 
@@ -595,17 +640,46 @@ func TestProcessorRunStopsOnCancel(t *testing.T) {
 }
 
 func TestProcessorRunStopsDuringPause(t *testing.T) {
-	store := newFakeStore("12345678903")
-	client := newFakeClient(func(string, int) (Result, error) {
-		return Result{}, &TooManyRequestsError{RetryAfter: time.Hour}
+	synctest.Test(t, func(t *testing.T) {
+		store := newFakeStore("12345678903")
+		client := newFakeClient(func(string, int) (Result, error) {
+			return Result{}, &TooManyRequestsError{RetryAfter: time.Hour}
+		})
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+
+		go func() { done <- NewProcessor(client, store, tick, 1, zap.NewNop()).Run(ctx) }()
+
+		time.Sleep(30 * time.Minute)
+		synctest.Wait()
+
+		assert.Equal(t, 1, client.attemptsFor("12345678903"), "во время паузы запросов нет")
+
+		cancel()
+		require.NoError(t, <-done)
 	})
+}
 
-	stop := runProcessor(t, NewProcessor(client, store, tick, 1, zap.NewNop()))
+func TestProcessorWorkerStopsAtGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newFakeStore("12345678903", "9278923470")
+		client := newFakeClient(func(string, int) (Result, error) {
+			return Result{}, &TooManyRequestsError{RetryAfter: time.Hour}
+		})
 
-	eventually(t, func() bool { return client.attemptsFor("12345678903") == 1 }, "запрос не сделан")
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
 
-	time.Sleep(30 * time.Millisecond)
-	stop()
+		go func() { done <- NewProcessor(client, store, tick, 1, zap.NewNop()).Run(ctx) }()
 
-	assert.Equal(t, 1, client.attemptsFor("12345678903"), "во время паузы запросов нет")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		assert.Len(t, client.snapshot(), 1, "второй заказ ждёт у gate")
+
+		cancel()
+		require.NoError(t, <-done)
+		assert.Len(t, client.snapshot(), 1, "после отмены запрос не отправлен")
+	})
 }

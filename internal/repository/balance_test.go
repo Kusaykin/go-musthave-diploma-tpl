@@ -232,8 +232,8 @@ func TestWithdrawWithoutBalanceRow(t *testing.T) {
 	_, err := s.pool.Exec(ctx, `DELETE FROM balances WHERE user_id = $1::uuid`, string(alice))
 	require.NoError(t, err)
 
-	require.ErrorIs(t, s.Withdraw(ctx, alice, "2377225624", 100), model.ErrInsufficientFunds)
-	assert.Empty(t, readWithdrawals(t, s), "вставка откатилась")
+	require.ErrorIs(t, s.Withdraw(ctx, alice, "2377225624", 100), model.ErrUserNotFound)
+	assert.Empty(t, readWithdrawals(t, s), "до вставки дело не дошло")
 }
 
 func TestWithdrawOrderUploadedForAccrual(t *testing.T) {

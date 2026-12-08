@@ -52,7 +52,59 @@ export DATABASE_URI='<строка подключения к PostgreSQL>'
 
 ## Эндпоинты
 
-Список маршрутов и их состояние — в [internal/handler/README.md](../../internal/handler/README.md#маршруты).
+| Метод | Путь | Что делает | Коды ответа |
+|-------|------|------------|-------------|
+| `POST` | `/api/user/register` | регистрация | `200`, `400`, `409`, `500` |
+| `POST` | `/api/user/login` | вход | `200`, `400`, `401`, `500` |
+| `POST` | `/api/user/orders` | загрузка номера заказа | `200`, `202`, `400`, `401`, `409`, `422`, `500` |
+| `GET` | `/api/user/orders` | список заказов | `200`, `204`, `401`, `500` |
+| `GET` | `/api/user/balance` | баланс | `200`, `401`, `500` |
+| `POST` | `/api/user/balance/withdraw` | списание баллов | `200`, `400`, `401`, `402`, `422`, `500` |
+| `GET` | `/api/user/withdrawals` | история списаний | `200`, `204`, `401`, `500` |
+
+Когда какой код возвращается — в [internal/handler/README.md](../../internal/handler/README.md#маршруты);
+описание в формате OpenAPI — в [api/openapi.yaml](../../api/openapi.yaml).
+
+### Примеры
+
+Сервис запущен на `localhost:8080`. Регистрация и вход возвращают токен в заголовке `Authorization`
+и в cookie; в примерах cookie сохраняется в файл `cookies.txt` и подставляется в остальные запросы.
+
+```sh
+# регистрация — 200
+curl -i -c cookies.txt -X POST http://localhost:8080/api/user/register \
+  -H 'Content-Type: application/json' \
+  -d '{"login": "alice", "password": "qwerty"}'
+
+# вход — 200
+curl -i -c cookies.txt -X POST http://localhost:8080/api/user/login \
+  -H 'Content-Type: application/json' \
+  -d '{"login": "alice", "password": "qwerty"}'
+
+# загрузка номера заказа — 202
+curl -i -b cookies.txt -X POST http://localhost:8080/api/user/orders \
+  -H 'Content-Type: text/plain' -d '12345678903'
+
+# список заказов — 200 или 204, если заказов нет
+curl -i -b cookies.txt http://localhost:8080/api/user/orders
+
+# баланс — 200
+curl -i -b cookies.txt http://localhost:8080/api/user/balance
+
+# списание — 200; 402, если баллов не хватает
+curl -i -b cookies.txt -X POST http://localhost:8080/api/user/balance/withdraw \
+  -H 'Content-Type: application/json' \
+  -d '{"order": "2377225624", "sum": 500.5}'
+
+# история списаний — 200 или 204, если списаний нет
+curl -i -b cookies.txt http://localhost:8080/api/user/withdrawals
+```
+
+Вместо cookie токен можно передавать заголовком: `-H 'Authorization: Bearer <токен>'`.
+
+Полный сценарий вместе с системой расчёта начислений — в
+[корневом README](../../README.md#проверка-в-динамике).
+
 ## Тесты
 
 Большинство тестов пакета поднимают сервис на свободном порту с хранилищем в памяти

@@ -34,13 +34,13 @@ func (m *memoryStore) credit(login string, sum model.Money) {
 	defer m.mu.Unlock()
 
 	id := m.users[login].ID
-	b := m.balances[id]
-	b.Current += sum
 
-	if m.balances == nil {
-		m.balances = map[model.UserID]model.Balance{}
+	b, ok := m.balances[id]
+	if !ok {
+		panic(fmt.Sprintf("memoryStore.credit: нет записи баланса для %q", login))
 	}
 
+	b.Current += sum
 	m.balances[id] = b
 }
 
@@ -52,7 +52,11 @@ func (m *memoryStore) Withdraw(_ context.Context, userID model.UserID, order str
 		return model.ErrWithdrawalExists
 	}
 
-	b := m.balances[userID]
+	b, ok := m.balances[userID]
+	if !ok {
+		return model.ErrUserNotFound
+	}
+
 	if b.Current < sum {
 		return model.ErrInsufficientFunds
 	}
@@ -78,13 +82,12 @@ func (m *memoryStore) Balance(_ context.Context, userID model.UserID) (model.Bal
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	for _, u := range m.users {
-		if u.ID == userID {
-			return m.balances[userID], nil
-		}
+	b, ok := m.balances[userID]
+	if !ok {
+		return model.Balance{}, model.ErrUserNotFound
 	}
 
-	return model.Balance{}, model.ErrUserNotFound
+	return b, nil
 }
 
 func (m *memoryStore) OrdersByUser(_ context.Context, userID model.UserID) ([]model.Order, error) {
@@ -140,8 +143,13 @@ func (m *memoryStore) CreateUser(_ context.Context, login, hash string) (model.U
 		m.users = map[string]model.User{}
 	}
 
+	if m.balances == nil {
+		m.balances = map[model.UserID]model.Balance{}
+	}
+
 	id := model.UserID(fmt.Sprintf("00000000-0000-4000-8000-%012d", len(m.users)+1))
 	m.users[login] = model.User{ID: id, Login: login, PasswordHash: hash}
+	m.balances[id] = model.Balance{}
 
 	return id, nil
 }

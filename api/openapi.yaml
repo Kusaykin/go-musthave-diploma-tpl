@@ -1,0 +1,345 @@
+openapi: 3.0.3
+
+info:
+  title: Гофермарт
+  description: |
+    HTTP API накопительной системы лояльности «Гофермарт».
+
+    Пользователь регистрируется, загружает номера заказов, получает за них баллы от системы расчёта
+    начислений и списывает баллы в счёт новых заказов.
+
+    Суммы — JSON-числа с точностью до копейки: `500`, `500.5`, `729.98`.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+    description: локальный запуск
+
+tags:
+  - name: Пользователи
+  - name: Заказы
+  - name: Баланс
+
+paths:
+  /api/user/register:
+    post:
+      tags: [Пользователи]
+      summary: Регистрация пользователя
+      description: После успешной регистрации пользователь сразу аутентифицирован.
+      operationId: register
+      security: []
+      requestBody:
+        $ref: '#/components/requestBodies/Credentials'
+      responses:
+        '200':
+          $ref: '#/components/responses/Authenticated'
+        '400':
+          description: >-
+            Неверный формат запроса: не JSON, лишние поля, пустой или слишком длинный логин или
+            пароль, пробелы по краям логина.
+        '409':
+          description: Логин уже занят.
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/login:
+    post:
+      tags: [Пользователи]
+      summary: Аутентификация пользователя
+      operationId: login
+      security: []
+      requestBody:
+        $ref: '#/components/requestBodies/Credentials'
+      responses:
+        '200':
+          $ref: '#/components/responses/Authenticated'
+        '400':
+          description: Неверный формат запроса.
+        '401':
+          description: Неверная пара логин/пароль.
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/orders:
+    post:
+      tags: [Заказы]
+      summary: Загрузка номера заказа
+      description: >-
+        Номер передаётся простым текстом. Пробелы и переводы строк по краям отбрасываются.
+        Начисление по заказу рассчитывается позже, в фоне.
+      operationId: uploadOrder
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              $ref: '#/components/schemas/OrderNumber'
+            example: '12345678903'
+      responses:
+        '200':
+          description: Номер уже был загружен этим пользователем.
+        '202':
+          description: Новый номер принят в обработку.
+        '400':
+          description: 'Неверный формат запроса: пустое тело, другой `Content-Type`, тело больше 64 КБ.'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Номер уже загружен другим пользователем.
+        '422':
+          description: >-
+            Неверный номер заказа: содержит не только цифры, не проходит проверку алгоритмом Луна
+            или длиннее 64 цифр.
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags: [Заказы]
+      summary: Список заказов пользователя
+      description: Заказы отсортированы от новых к старым. Список отдаётся целиком, без пагинации.
+      operationId: listOrders
+      responses:
+        '200':
+          description: У пользователя есть заказы.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Order'
+              example:
+                - number: '9278923470'
+                  status: PROCESSED
+                  accrual: 729.98
+                  uploaded_at: '2020-12-10T15:15:45+03:00'
+                - number: '12345678903'
+                  status: PROCESSING
+                  uploaded_at: '2020-12-10T15:12:01+03:00'
+                - number: '346436439'
+                  status: INVALID
+                  uploaded_at: '2020-12-09T16:09:53+03:00'
+        '204':
+          description: Заказов нет.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/balance:
+    get:
+      tags: [Баланс]
+      summary: Текущий баланс пользователя
+      operationId: getBalance
+      responses:
+        '200':
+          description: Баланс; у нового пользователя оба значения равны нулю.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Balance'
+              example:
+                current: 500.5
+                withdrawn: 42
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/balance/withdraw:
+    post:
+      tags: [Баланс]
+      summary: Списание баллов в счёт заказа
+      description: >-
+        Порядок проверок: формат запроса (`400`) → номер заказа (`422`) → повтор номера (`422`) →
+        баланс (`402`).
+      operationId: withdraw
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawRequest'
+            example:
+              order: '2377225624'
+              sum: 751.5
+      responses:
+        '200':
+          description: Списание выполнено.
+        '400':
+          description: >-
+            Неверный формат запроса: не JSON, лишние поля, нет `order` или `sum`, сумма не больше
+            нуля или больше допустимой. В исходной спецификации этот код для запроса не описан.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: На счету недостаточно средств.
+        '422':
+          description: >-
+            Неверный номер заказа: не проходит проверку алгоритмом Луна, либо на этот номер
+            списание уже было.
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/user/withdrawals:
+    get:
+      tags: [Баланс]
+      summary: История списаний пользователя
+      description: Списания отсортированы от новых к старым. Список отдаётся целиком, без пагинации.
+      operationId: listWithdrawals
+      responses:
+        '200':
+          description: У пользователя есть списания.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Withdrawal'
+              example:
+                - order: '2377225624'
+                  sum: 751.5
+                  processed_at: '2020-12-09T16:09:57+03:00'
+        '204':
+          description: Списаний нет.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+security:
+  - bearerAuth: []
+  - cookieAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен из заголовка `Authorization` ответа на регистрацию или вход.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: gophermart_token
+      description: Тот же токен в cookie; её выставляет ответ на регистрацию или вход.
+
+  requestBodies:
+    Credentials:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Credentials'
+          example:
+            login: alice
+            password: qwerty
+
+  responses:
+    Authenticated:
+      description: Пользователь аутентифицирован. Тело ответа пустое, токен — в заголовке и в cookie.
+      headers:
+        Authorization:
+          description: '`Bearer <токен>`'
+          schema:
+            type: string
+        Set-Cookie:
+          description: '`gophermart_token=<токен>; HttpOnly; SameSite=Lax`'
+          schema:
+            type: string
+    Unauthorized:
+      description: Пользователь не аутентифицирован; тело ответа пустое.
+    InternalError:
+      description: Внутренняя ошибка сервера; тело ответа пустое.
+
+  schemas:
+    Credentials:
+      type: object
+      additionalProperties: false
+      required: [login, password]
+      properties:
+        login:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Без пробелов по краям; длина считается в байтах.
+        password:
+          type: string
+          minLength: 1
+          maxLength: 72
+          format: password
+          description: Длина считается в байтах.
+
+    OrderNumber:
+      type: string
+      pattern: '^[0-9]{1,64}$'
+      description: Номер заказа — цифры, проходящие проверку алгоритмом Луна.
+
+    Money:
+      type: number
+      minimum: 0
+      multipleOf: 0.01
+      description: Сумма в баллах с точностью до копейки.
+      example: 729.98
+
+    Order:
+      type: object
+      required: [number, status, uploaded_at]
+      properties:
+        number:
+          $ref: '#/components/schemas/OrderNumber'
+        status:
+          type: string
+          enum: [NEW, PROCESSING, INVALID, PROCESSED]
+          description: |
+            - `NEW` — заказ загружен, но ещё не обрабатывался;
+            - `PROCESSING` — начисление рассчитывается;
+            - `INVALID` — в начислении отказано;
+            - `PROCESSED` — расчёт окончен.
+        accrual:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          description: Начисление; поле есть только у заказа, по которому оно рассчитано.
+        uploaded_at:
+          type: string
+          format: date-time
+          description: Время загрузки, RFC3339.
+
+    Balance:
+      type: object
+      required: [current, withdrawn]
+      properties:
+        current:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          description: Текущий остаток.
+        withdrawn:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          description: Сумма списаний за всё время.
+
+    WithdrawRequest:
+      type: object
+      additionalProperties: false
+      required: [order, sum]
+      properties:
+        order:
+          $ref: '#/components/schemas/OrderNumber'
+        sum:
+          type: number
+          exclusiveMinimum: true
+          minimum: 0
+          multipleOf: 0.01
+          description: Сумма списания, больше нуля.
+
+    Withdrawal:
+      type: object
+      required: [order, sum, processed_at]
+      properties:
+        order:
+          $ref: '#/components/schemas/OrderNumber'
+        sum:
+          $ref: '#/components/schemas/Money'
+        processed_at:
+          type: string
+          format: date-time
+          description: Время списания, RFC3339.

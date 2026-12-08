@@ -32,6 +32,8 @@ func (s *Storage) AddOrder(ctx context.Context, userID model.UserID, number stri
 		return fmt.Errorf("add order: insert: %w", err)
 	}
 
+	// Владельца ищем отдельным запросом, без транзакции. Это допустимо: заказы не удаляются,
+	// а number и user_id не меняются, поэтому строка, вызвавшая конфликт, останется на месте.
 	var owner string
 
 	err = s.pool.QueryRow(ctx, `SELECT user_id::text FROM orders WHERE number = $1`, number).Scan(&owner)
